@@ -1,17 +1,20 @@
-import asyncio, secrets, hashlib
+import asyncio, secrets, hashlib, os
 from datetime import datetime
+from aiohttp import web
+
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import CommandStart
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+
 from sqlalchemy import BigInteger, String, Integer, DateTime, ForeignKey, Boolean, Numeric, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
 BOT_TOKEN = "9252741657:AAE3g7Jijq6DDXzEvcxuESq4He1oEgYhvgY"
 WEBAPP_URL = "https://solomannnnn213-del.github.io/nft-casino/"
-DB_URL = "sqlite+aiosqlite:///nft_bot.db"
+DB_URL = os.environ.get("DB_URL", "sqlite+aiosqlite:///nft_bot.db")
 
 class Base(DeclarativeBase): pass
 
@@ -173,8 +176,21 @@ async def menu_profile(cb: CallbackQuery):
 async def menu_deposit(cb: CallbackQuery):
     await cb.message.edit_text("💳 Пополнение — в разработке", reply_markup=back_kb()); await cb.answer()
 
+async def health(request):
+    return web.Response(text="ok")
+
+async def start_web():
+    app = web.Application()
+    app.router.add_get("/", health)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.environ.get("PORT", 10000))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
 async def main():
     await init_db()
+    asyncio.create_task(start_web())
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
     dp.include_router(router)

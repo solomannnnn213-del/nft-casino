@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>NFTArena V2</title>
+<style>
+  :root{
+    --bg:#04090d;
+    --panel:#0a151e;
+    --panel2:#0e1e2a;
+    --line:#163b4d;
+    --cyan:#00e0ff;
+    --blue:#4aa8ff;
+    --text:#eaf9ff;
+    --muted:#6d99ad;
+    --green:#3ddc97;
+    --pink:#ff4a8d;
+    --gold:#ffd34a;
+    --purple:#b47aff;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,sans-serif;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    min-height:100vh;
+    padding-bottom:110px;
+    overflow-x:hidden;
+  }
+  body::before{
+    content:"";
+    position:fixed;
+    inset:0;
+    background:
+      radial-gradient(circle at 15% 0%, rgba(0,224,255,.12), transparent 40%),
+      radial-gradient(circle at 85% 30%, rgba(74,168,255,.10), transparent 40%);
+    pointer-events:none;
+    z-index:0;
+  }
+  .app{position:relative;z-index:1;max-width:520px;margin:0 auto;padding:16px;}
+
+  /* HEADER */
+  .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;}
+  .brand{display:flex;align-items:center;gap:10px;}
+  .brand-logo{
+    width:40px;height:40px;border-radius:14px;
+    background:linear-gradient(135deg,var(--cyan),var(--blue));
+    display:flex;align-items:center;justify-content:center;
+    font-size:18px;font-weight:900;color:#031018;
+    box-shadow:0 0 24px rgba(0,224,255,.5);
+  }
+  .brand-name{font-size:18px;font-weight:800;letter-spacing:.3px;}
+  .brand-name span{color:var(--cyan);}
+  .bal-row{display:flex;gap:8px;}
+  .bal-pill{
+    display:flex;align-items:center;gap:6px;
+    background:rgba(10,25,35,.8);
+    border:1px solid var(--line);
+    padding:8px 12px;border-radius:12px;
+    font-size:13px;font-weight:800;
+  }
+  .bal-pill .ic{font-size:14px;}
+  .bal-pill.ton{color:var(--cyan);}
+  .bal-pill.stars{color:var(--gold);}
+
+  /* TABS */
+  .tabs{display:flex;gap:6px;margin-bottom:16px;background:rgba(10,25,35,.6);padding:6px;border-radius:16px;border:1px solid var(--line);}
+  .tab-btn{
+    flex:1;padding:10px 6px;border:none;border-radius:12px;background:transparent;
+    color:var(--muted);font-size:12px;font-weight:800;cursor:pointer;transition:.2s;
+    display:flex;align-items:center;justify-content:center;gap:5px;
+  }
+  .tab-btn.active{background:linear-gradient(135deg,rgba(0,224,255,.2),rgba(74,168,255,.15));color:var(--cyan);box-shadow:0 0 16px rgba(0,224,255,.15);}
+  .page{display:none;}
+  .page.active{display:block;animation:fadeIn .25s ease;}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+  /* BANNER */
+  .banner{
+    border-radius:22px;padding:18px;margin-bottom:16px;position:relative;overflow:hidden;
+    background:linear-gradient(135deg,#06212b,#081426);
+    border:1px solid var(--line);
+  }
+  .banner::before{
+    content:"";position:absolute;width:200px;height:200px;right:-70px;top:-70px;
+    background:radial-gradient(circle,rgba(0,224,255,.3),transparent 70%);
+  }
+  .banner .b-tag{
+    display:inline-block;font-size:10px;font-weight:900;letter-spacing:1px;
+    color:#031018;background:var(--cyan);padding:4px 10px;border-radius:8px;margin-bottom:8px;
+  }
+  .banner h2{font-size:19px;font-weight:800;margin-bottom:4px;}
+  .banner p{font-size:12px;color:var(--muted);margin-bottom:12px;}
+  .banner-btn{
+    padding:11px 16px;border:none;border-radius:12px;cursor:pointer;
+    background:linear-gradient(135deg,var(--cyan),var(--blue));
+    color:#031018;font-weight:900;font-size:13px;
+    box-shadow:0 0 20px rgba(0,224,255,.35);
+  }
+
+  /* CASES */
+  .section-head{display:flex;align-items:center;justify-content:space-between;margin:16px 0 10px;}
+  .section-head h3{font-size:16px;font-weight:800;display:flex;align-items:center;gap:6px;}
+  .section-head .cnt{font-size:11px;color:var(--muted);}
+  .cases-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .case-item{
+    border-radius:20px;padding:12px;position:relative;overflow:hidden;cursor:pointer;
+    background:linear-gradient(160deg,#0c1e29,#08121c);
+    border:1px solid var(--line);
+    transition:transform .2s,border-color .2s;
+  }
+  .case-item:active{transform:scale(.97);}
+  .case-item:hover{border-color:rgba(0,224,255,.45);}
+  .case-pic{
+    height:100px;border-radius:14px;overflow:hidden;margin-bottom:10px;position:relative;
+    background:#06121a;
+  }
+  .case-pic img{width:100%;height:100%;object-fit:cover;display:block;}
+  .case-badge{
+    position:absolute;top:8px;left:8px;font-size:10px;font-weight:800;
+    padding:4px 8px;border-radius:8px;backdrop-filter:blur(6px);
+  }
+  .case-badge.free{background:rgba(61,220,151,.9);color:#022;}
+  .case-badge.paid{background:rgba(0,224,255,.9);color:#022;}
+  .case-name{font-weight:800;font-size:14px;margin-bottom:4px;}
+  .case-price{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;}
+  .case-price b{color:var(--cyan);}
+
+  /* ITEMS / INVENTORY */
+  .nft-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .nft-item{
+    border-radius:20px;overflow:hidden;position:relative;
+    background:var(--panel);border:1px solid var(--line);
+    transition:transform .2s,border-color .2s;
+  }
+  .nft-item:active{transform:scale(.97);}
+  .nft-img{height:130px;width:100%;object-fit:cover;display:block;background:#06121a;}
+  .nft-rarity{
+    position:absolute;top:8px;left:8px;font-size:10px;font-weight:900;
+    padding:4px 8px;border-radius:8px;text-transform:uppercase;backdrop-filter:blur(6px);
+  }
+  .rarity-common{background:rgba(120,150,180,.85);color:#031;}
+  .rarity-rare{background:rgba(0,224,255,.9);color:#031;}
+  .rarity-epic{background:rgba(180,122,255,.9);color:#fff;}
+  .rarity-legendary{background:rgba(255,211,74,.95);color:#221;}
+  .nft-info{padding:10px;}
+  .nft-name{font-size:13px;font-weight:800;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .nft-bottom{display:flex;align-items:center;justify-content:space-between;}
+  .nft-val{font-size:12px;font-weight:800;color:var(--green);}
+  .sell-btn{
+    border:none;border-radius:8px;padding:5px 9px;font-size:11px;font-weight:800;cursor:pointer;
+    background:rgba(0,224,255,.15);color:var(--cyan);border:1px solid rgba(0,224,255,.3);
+  }
+  .empty-box{text-align:center;padding:40px 20px;background:var(--panel);border:1px dashed var(--line);border-radius:20px;}
+  .empty-box .em{font-size:40px;margin-bottom:8px;}
+  .empty-box p{font-size:13px;color:var(--muted);}
+
+  /* PROFILE */
+  .stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;}
+  .stat-card{
+    background:var(--panel);border:1px solid var(--line);border-radius:18px;
+    padding:14px 8px;text-align:center;
+  }
+  .stat-card .num{font-size:20px;font-weight:900;color:var(--cyan);}
+  .stat-card .lbl{font-size:11px;color:var(--muted);margin-top:2px;}
+  .deposit-card{
+    background:linear-gradient(135deg,#06212b,#081426);
+    border:1px solid var(--line);border-radius:20px;padding:16px;margin-bottom:16px;
+  }
+  .deposit-card h4{font-size:14px;font-weight:800;margin-bottom:10px;}
+  .dep-row{display:flex;gap:8px;}
+  .dep-btn{
+    flex:1;padding:12px 8px;border-radius:12px;border:1px solid var(--line);
+    background:rgba(0,224,255,.08);color:var(--cyan);font-weight:800;font-size:12px;cursor:pointer;
+  }
+  .dep-btn:active{background:rgba(0,224,255,.2);}
+  .history-item{
+    display:flex;align-items:center;justify-content:space-between;
+    background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:12px;margin-bottom:8px;font-size:12px;
+  }
+  .history-left{display:flex;align-items:center;gap:10px;}
+  .history-ico{width:34px;height:34px;border-radius:10px;background:var(--panel2);display:flex;align-items:center;justify-content:center;font-size:16px;}
+  .history-amt{font-weight:900;}
+  .plus{color:var(--green);}
+  .minus{color:var(--pink);}
+
+  /* BOTTOM NAV */
+  .bottom-nav{
+    position:fixed;bottom:12px;left:50%;transform:translateX(-50%);
+    width:calc(100% - 32px);max-width:488px;
+    display:flex;gap:6px;padding:6px;
+    background:rgba(8,20,28,.92);backdrop-filter:blur(14px);
+    border:1px solid var(--line);border-radius:20px;
+    z-index:50;
+  }
+  .bnav-btn{
+    flex:1;padding:10px 4px;border:none;border-radius:14px;background:transparent;
+    color:var(--muted);font-size:10px;font-weight:800;cursor:pointer;
+    display:flex;flex-direction:column;align-items:center;gap:4px;transition:.2s;
+  }
+  .bnav-btn .ic{font-size:18px;}
+  .bnav-btn.active{background:linear-gradient(135deg,rgba(0,224,255,.2),rgba(74,168,255,.15));color:var(--cyan);}
+
+  /* MODAL SPIN */
+  .modal-overlay{
+    position:fixed;inset:0;z-index:200;
+    background:rgba(2,8,12,.92);backdrop-filter:blur(8px);
+    display:none;align-items:center;justify-content:center;padding:16px;
+  }
+  .modal-overlay.open{display:flex;animation:fadeIn .2s ease;}
+  .modal-box{
+    width:100%;max-width:460px;
+    background:linear-gradient(160deg,#0b1e29,#071018);
+    border:1px solid var(--line);border-radius:24px;
+    padding:20px;text-align:center;position:relative;
+  }
+  .modal-close{
+    position:absolute;top:12px;right:12px;
+    width:32px;height:32px;border-radius:50%;border:1px solid var(--line);
+    background:var(--panel);color:var(--text);font-size:16px;cursor:pointer;
+  }
+  .spin-ribbon{
+    height:110px;overflow:hidden;position:relative;border-radius:16px;
+    background:#040c12;border:1px solid var(--line);margin:16px 0;
+  }
+  .spin-track{
+    display:flex;gap:10px;position:absolute;left:0;top:10px;
+    transition:transform 4.2s cubic-bezier(.15,.85,.25,1);
+  }
+  .spin-card{
+    width:86px;height:90px;flex-shrink:0;border-radius:12px;overflow:hidden;
+    border:1px solid var(--line);background:var(--panel);position:relative;
+  }
+  .spin-card img{width:100%;height:100%;object-fit:cover;}
+  .spin-pointer{
+    position:absolute;left:50%;top:0;bottom:0;width:2px;background:var(--cyan);
+    box-shadow:0 0 12px var(--cyan);transform:translateX(-50%);z-index:5;
+  }
+  .spin-result{margin-top:14px;display:none;}
+  .spin-result.show{display:block;animation:fadeIn .3s ease;}
+  .spin-result .res-img{
+    width:110px;height:110px;border-radius:18px;object-fit:cover;
+    border:2px solid var(--cyan);box-shadow:0 0 24px rgba(0,224,255,.4);
+    margin:0 auto 10px;display:block;
+  }
+  .spin-result .res-name{font-size:17px;font-weight:900;}
+  .spin-result .res-rar{font-size:12px;color:var(--muted);margin-top:2px;}
+  .spin-result .res-val{font-size:14px;font-weight:900;color:var(--green);margin-top:6px;}
+
+  .toast{
+    position:fixed;bottom:96px;left:50%;transform:translateX(-50%) translateY(20px);
+    background:rgba(0,224,255,.95);color:#031018;font-weight:800;font-size:13px;
+    padding:10px 18px;border-radius:14px;opacity:0;transition:.3s;z-index:300;
+    pointer-events:none;
+  }
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div class="brand">
+      <div class="brand-logo">◆</div>
+      <div class="brand-name">NFT<span>Arena</span></div>
+    </div>
+    <div class="bal-row">
+      <div class="bal-pill ton"><span class="ic">💎</span><span id="balTon">1.50</span></div>
+      <div class="bal-pill stars"><span class="ic">⭐</span><span id="balStars">120</span></div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab-btn active" onclick="showPage('cases',this)">🎁 Кейсы</button>
+    <button class="tab-btn" onclick="showPage('inventory',this)">🎒 Инвентарь</button>
+    <button class="tab-btn" onclick="showPage('profile',this)">👤 Профиль</button>
+  </div>
+
+  <!-- CASES -->
+  <div id="page-cases" class="page active">
+    <div class="banner">
+      <div class="b-tag">BONUS</div>
+      <h2>Бесплатный кейс новичка</h2>
+      <p>Один раз для каждого игрока</p>
+      <button class="banner-btn" onclick="openCase('free')">Открыть бесплатно</button>
+    </div>
+
+    <div class="section-head">
+      <h3>🎁 Кейсы</h3>
+      <span class="cnt">2 доступно</span>
+    </div>
+
+    <div class="cases-grid" id="casesGrid"></div>
+  </div>
+
+  <!-- INVENTORY -->
+  <div id="page-inventory" class="page">
+    <div class="section-head">
+      <h3>🎒 Твой инвентарь</h3>
+      <span class="cnt" id="invCount">0 NFT</span>
+    </div>
+    <div id="inventoryGrid" class="nft-grid"></div>
+  </div>
+
+  <!-- PROFILE -->
+  <div id="page-profile" class="page">
+    <div class="stats-grid">
+      <div class="stat-card"><div class="num" id="statCases">0</div><div class="lbl">Кейсов</div></div>
+      <div class="stat-card"><div class="num" id="statNfts">0</div><div class="lbl">NFT</div></div>
+      <div class="stat-card"><div class="num" id="statTon">1.5</div><div class="lbl">TON</div></div>
+    </div>
+
+    <div class="deposit-card">
+      <h4>💳 Пополнить баланс</h4>
+      <div class="dep-row">
+        <button class="dep-btn" onclick="deposit('ton',5)">+5 TON</button>
+        <button class="dep-btn" onclick="deposit('stars',100)">+100 ⭐</button>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <h3>🕘 История</h3>
+    </div>
+    <div id="historyList"></div>
+  </div>
+</div>
+
+<!-- BOTTOM NAV -->
+<div class="bottom-nav">
+  <button class="bnav-btn active" data-page="cases" onclick="showPage('cases',this)">
+    <span class="ic">🎁</span>Кейсы
+  </button>
+  <button class="bnav-btn" data-page="inventory" onclick="showPage('inventory',this)">
+    <span class="ic">🎒</span>Инвентарь
+  </button>
+  <button class="bnav-btn" data-page="profile" onclick="showPage('profile',this)">
+    <span class="ic">👤</span>Профиль
+  </button>
+</div>
+
+<!-- SPIN MODAL -->
+<div class="modal-overlay" id="spinModal">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeSpin()">✕</button>
+    <h3 id="spinTitle" style="font-size:16px;font-weight:900;">🎰 Крутка</h3>
+    <div class="spin-ribbon">
+      <div class="spin-track" id="spinTrack"></div>
+      <div class="spin-pointer"></div>
+    </div>
+    <div class="spin-result" id="spinResult"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const CASES = [
+  {
+    id: 'free',
+    name: 'Starter Case',
+    price: 0,
+    badge: 'free',
+    badgeText: 'FREE',
+    img: 'https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4?w=600&q=80',
+    items: [
+      { name: 'Pixel Cat #903', rarity: 'common', value: 0.1, img: 'https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4?w=400&q=80' },
+      { name: 'Neon Fox #118', rarity: 'rare', value: 0.5, img: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400&q=80' },
+      { name: 'Cyber Ape #042', rarity: 'epic', value: 1.0, img: 'https://images.unsplash.com/photo-1614812513172-567d2fe96a75?w=400&q=80' }
+    ]
+  },
+  {
+    id: 'premium',
+    name: 'Premium Case',
+    price: 1.5,
+    badge: 'paid',
+    badgeText: '1.5 TON',
+    img: 'https://images.unsplash.com/photo-1639762681485-074b7f938ba0?w=600&q=80',
+    items: [
+      { name: 'Pixel Cat #903', rarity: 'common', value: 0.3, img: 'https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4?w=400&q=80' },
+      { name: 'Neon Fox #118', rarity: 'rare', value: 1.0, img: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400&q=80' },
+      { name: 'Cyber Ape #042', rarity: 'epic', value: 3.0, img: 'https://images.unsplash.com/photo-1614812513172-567d2fe96a75?w=400&q=80' },
+      { name: 'Golden Dragon #001', rarity: 'legendary', value: 10.0, img: 'https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4?w=400&q=80' }
+    ]
+  }
+];
+
+let state = {
+  ton: 1.5,
+  stars: 120,
+  inventory: [],
+  history: [],
+  casesOpened: 0
+};
+
+function toast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'), 1800);
+}
+
+function updateUI(){
+  document.getElementById('balTon').textContent = state.ton.toFixed(2);
+  document.getElementById('balStars').textContent = state.stars;
+  document.getElementById('statCases').textContent = state.casesOpened;
+  document.getElementById('statNfts').textContent = state.inventory.length;
+  document.getElementById('statTon').textContent = state.ton.toFixed(2);
+  document.getElementById('invCount').textContent = state.inventory.length + ' NFT';
+  renderInventory();
+  renderHistory();
+}
+
+function showPage(name, btn){
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  document.getElementById('page-'+name).classList.add('active');
+  document.querySelectorAll('.tab-btn, .bnav-btn').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b=>{
+    if(b.textContent.toLowerCase().includes(name==='cases'?'кейсы':name==='inventory'?'инвентарь':'профиль')) b.classList.add('active');
+  });
+  document.querySelectorAll('.bnav-btn').forEach(b=>{
+    if(b.dataset.page===name) b.classList.add('active');
+  });
+}
+
+function renderCases(){
+  const grid = document.getElementById('casesGrid');
+  grid.innerHTML = CASES.map(c => `
+    <div class="case-item" onclick="openCase('${c.id}')">
+      <div class="case-pic">
+        <img src="${c.img}" alt="">
+        <div class="case-badge ${c.badge}">${c.badgeText}</div>
+      </div>
+      <div class="case-name">${c.name}</div>
+      <div class="case-price">${c.price === 0 ? 'Бесплатно' : '<b>' + c.price + ' TON</b>'}</div>
+    </div>
+  `).join('');
+}
+
+function renderInventory(){
+  const grid = document.getElementById('inventoryGrid');
+  if(state.inventory.length === 0){
+    grid.innerHTML = `<div class="empty-box" style="grid-column:1/-1"><div class="em">🎒</div><p>Пока пусто. Открой кейс!</p></div>`;
+    return;
+  }
+  grid.innerHTML = state.inventory.map((n, i) => `
+    <div class="nft-item">
+      <img class="nft-img" src="${n.img}" alt="">
+      <div class="nft-rarity rarity-${n.rarity}">${n.rarity}</div>
+      <div class="nft-info">
+        <div class="nft-name">${n.name}</div>
+        <div class="nft-bottom">
+          <div class="nft-val">${n.value.toFixed(1)} TON</div>
+          <button class="sell-btn" onclick="sellNft(${i})">Продать</button>
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderHistory(){
+  const list = document.getElementById('historyList');
+  if(state.history.length === 0){
+    list.innerHTML = `<div class="empty-box"><p>История пуста</p></div>`;
+    return;
+  }
+  list.innerHTML = state.history.map(h => `
+    <div class="history-item">
+      <div class="history-left">
+        <div class="history-ico">${h.icon}</div>
+        <div>${h.text}</div>
+      </div>
+      <div class="history-amt ${h.plus ? 'plus' : 'minus'}">${h.plus ? '+' : '-'}${h.amount}</div>
+    </div>
+  `).join('');
+}
+
+function openCase(caseId){
+  const c = CASES.find(x => x.id === caseId);
+  if(!c) return;
+  if(c.price > 0){
+    if(state.ton < c.price){ toast('Недостаточно TON'); return; }
+    state.ton -= c.price;
+    state.history.unshift({icon:'🎁', text:`Открытие ${c.name}`, amount: c.price + ' TON', plus:false});
+  } else {
+    state.history.unshift({icon:'🎁', text:`Бесплатный ${c.name}`, amount: '0 TON', plus:false});
+  }
+  state.casesOpened++;
+
+  const modal = document.getElementById('spinModal');
+  const track = document.getElementById('spinTrack');
+  const result = document.getElementById('spinResult');
+  const title = document.getElementById('spinTitle');
+  title.textContent = '🎰 ' + c.name;
+  result.classList.remove('show');
+  result.innerHTML = '';
+
+  const ribbonItems = [];
+  for(let i=0;i<28;i++){
+    ribbonItems.push(c.items[Math.floor(Math.random()*c.items.length)]);
+  }
+  const winIndex = 20;
+  const winner = c.items[Math.floor(Math.random()*c.items.length)];
+  ribbonItems[winIndex] = winner;
+
+  track.innerHTML = ribbonItems.map(it => `
+    <div class="spin-card"><img src="${it.img}" alt=""></div>
+  `).join('');
+
+  track.style.transition = 'none';
+  track.style.transform = 'translateX(0)';
+  modal.classList.add('open');
+
+  requestAnimationFrame(()=>{
+    const cardWidth = 86 + 10;
+    const offset = winIndex * cardWidth + cardWidth/2 - (track.parentElement.offsetWidth/2);
+    track.style.transition = 'transform 4.2s cubic-bezier(.15,.85,.25,1)';
+    track.style.transform = `translateX(${-offset}px)`;
+  });
+
+  setTimeout(()=>{
+    state.inventory.push(winner);
+    updateUI();
+    result.innerHTML = `
+      <img class="res-img" src="${winner.img}" alt="">
+      <div class="res-name">${winner.name}</div>
+      <div class="res-rar">${winner.rarity}</div>
+      <div class="res-val">${winner.value.toFixed(1)} TON</div>
+    `;
+    result.classList.add('show');
+  }, 4300);
+}
+
+function closeSpin(){
+  document.getElementById('spinModal').classList.remove('open');
+}
+
+function sellNft(i){
+  const n = state.inventory[i];
+  if(!n) return;
+  state.ton += n.value;
+  state.inventory.splice(i, 1);
+  state.history.unshift({icon:'💰', text:`Продажа ${n.name}`, amount: n.value.toFixed(1) + ' TON', plus:true});
+  updateUI();
+  toast(`+${n.value.toFixed(1)} TON`);
+}
+
+function deposit(type, amount){
+  if(type==='ton'){
+    state.ton += amount;
+    state.history.unshift({icon:'💳', text:'Пополнение TON', amount: amount + ' TON', plus:true});
+    toast('+' + amount + ' TON');
+  } else {
+    state.stars += amount;
+    state.history.unshift({icon:'⭐', text:'Пополнение Stars', amount: amount + ' ⭐', plus:true});
+    toast('+' + amount + ' ⭐');
+  }
+  updateUI();
+}
+
+renderCases();
+updateUI();
+</script>
+</body>
+</html>

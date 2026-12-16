@@ -17,7 +17,10 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 BOT_TOKEN = "9252741657:AAE3g7Jijq6DDXzEvcxuESq4He1oEgYhvgY"
 WEBAPP_URL = "https://solomannnnn213-del.github.io/nft-casino/"
 ADMIN_IDS = [7680859962]
+LOG_CHAT_ID = -5545771474
 DB_URL = os.environ.get("DB_URL", "sqlite+aiosqlite:///nft_bot.db")
+
+bot_instance: Bot | None = None
 
 class Base(DeclarativeBase): pass
 
@@ -73,21 +76,19 @@ class Admin(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
-class Log(Base):
-    __tablename__ = "logs"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(BigInteger)
-    admin_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    action: Mapped[str] = mapped_column(String(64))
-    detail: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-
 class GiveState(StatesGroup):
     wait_user = State()
     wait_amount = State()
 
 engine = create_async_engine(DB_URL, echo=False)
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+async def log_event(text: str):
+    if bot_instance and LOG_CHAT_ID:
+        try:
+            await bot_instance.send_message(LOG_CHAT_ID, text, parse_mode="HTML")
+        except Exception as e:
+            print("LOG ERROR:", e)
 
 async def init_db():
     async with engine.begin() as conn:
@@ -144,7 +145,6 @@ def admin_menu():
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="adm:users")],
         [InlineKeyboardButton(text="👑 Админы", callback_data="adm:admins")],
         [InlineKeyboardButton(text="💰 Выдать баланс", callback_data="adm:give")],
-        [InlineKeyboardButton(text="📜 Логи", callback_data="adm:logs")],
         [InlineKeyboardButton(text="⬅️ В меню", callback_data="menu:main")],
     ])
 
@@ -156,17 +156,13 @@ async def is_admin(user_id: int) -> bool:
     async with async_session() as s:
         return bool(await s.get(Admin, user_id))
 
-async def add_log(user_id: int, action: str, detail: str = "", admin_id: int | None = None):
-    async with async_session() as s:
-        s.add(Log(user_id=user_id, admin_id=admin_id, action=action, detail=detail))
-        await s.commit()
-
 @router.message(CommandStart())
 async def cmd_start(m: Message):
     async with async_session() as s:
         if not await s.get(User, m.from_user.id):
             s.add(User(id=m.from_user.id, username=m.from_user.username))
             await s.commit()
+            await log_event(f"🆕 <b>Новый пользователь</b>\n<code>{m.from_user.id}</code> @{m.from_user.username or '—'}")
     await m.answer("👋 Привет! Выбери раздел:", reply_markup=main_menu())
 
 @router.message(Command("admin"))
@@ -231,7 +227,6 @@ async def adm_user(cb: CallbackQuery):
             callback_data=f"adm:toggle:{uid}"
         )],
         [InlineKeyboardButton(text="💰 Выдать баланс", callback_data=f"adm:giveuser:{uid}")],
-        [InlineKeyboardButton(text="📜 Логи юзера", callback_data=f"adm:ulogs:{uid}")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:users")],
     ])
     await cb.message.edit_text(
@@ -254,14 +249,14 @@ async def adm_toggle(cb: CallbackQuery):
         a = await s.get(Admin, uid)
         if a:
             await s.delete(a); await s.commit()
-            await add_log(uid, "admin_removed", admin_id=cb.from_user.id)
             await cb.answer("Админка снята")
+            await log_event(f"👑 <b>Админка снята</b> с <code>{uid}</code>\nАдмин: <code>{cb.from_user.id}</code>")
         else:
             u = await s.get(User, uid)
             s.add(Admin(user_id=uid, username=u.username if u else None))
             await s.commit()
-            await add_log(uid, "admin_added", admin_id=cb.from_user.id)
             await cb.answer("Админка выдана")
+            await log_event(f"👑 <b>Админка выдана</b> <code>{uid}</code> @{u.username if u else '—'}\nАдмин: <code>{cb.from_user.id}</code>")
     await adm_user(cb)
 
 @router.callback_query(F.data.startswith("adm:giveuser:"))
@@ -326,52 +321,15 @@ async def give_wait_amount(m: Message, state: FSMContext):
             await m.answer("Пользователь не найден"); await state.clear(); return
         u.balance_ton += amount
         await s.commit()
-    await add_log(uid, "balance_given", f"+{amount} TON", admin_id=m.from_user.id)
     await state.clear()
     await m.answer(f"✅ Выдано <b>{amount} TON</b> пользователю <code>{uid}</code>", parse_mode="HTML")
+    await log_event(f"💰 <b>Выдача баланса</b>\nКому: <code>{uid}</code>\nСумма: <b>+{amount} TON</b>\nАдмин: <code>{m.from_user.id}</code>")
 
 @router.callback_query(F.data == "adm:cancel")
 async def adm_cancel(cb: CallbackQuery, state: FSMContext):
     await state.clear()
     await cb.message.edit_text("🛠 <b>Админ-панель</b>", reply_markup=admin_menu(), parse_mode="HTML")
     await cb.answer()
-
-@router.callback_query(F.data.startswith("adm:ulogs:"))
-async def adm_ulogs(cb: CallbackQuery):
-    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
-    uid = int(cb.data.split(":")[2])
-    async with async_session() as s:
-        logs = (await s.execute(
-            select(Log).where(Log.user_id == uid).order_by(Log.created_at.desc()).limit(15)
-        )).scalars().all()
-    if not logs:
-        txt = "📜 Логов пока нет."
-    else:
-        txt = "📜 <b>Последние действия:</b>\n\n" + "\n".join(
-            f"• {l.created_at.strftime('%d.%m %H:%M')} — <b>{l.action}</b> {l.detail or ''}"
-            for l in logs
-        )
-    await cb.message.edit_text(
-        txt,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"adm:user:{uid}")]
-        ]),
-        parse_mode="HTML"
-    ); await cb.answer()
-
-@router.callback_query(F.data == "adm:logs")
-async def adm_logs(cb: CallbackQuery):
-    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
-    async with async_session() as s:
-        logs = (await s.execute(select(Log).order_by(Log.created_at.desc()).limit(20))).scalars().all()
-    if not logs:
-        txt = "📜 Логов пока нет."
-    else:
-        txt = "📜 <b>Последние 20 событий:</b>\n\n" + "\n".join(
-            f"• {l.created_at.strftime('%d.%m %H:%M')} — <code>{l.user_id}</code> <b>{l.action}</b> {l.detail or ''}"
-            for l in logs
-        )
-    await cb.message.edit_text(txt, reply_markup=admin_menu(), parse_mode="HTML"); await cb.answer()
 
 @router.callback_query(F.data == "adm:admins")
 async def adm_admins(cb: CallbackQuery):
@@ -380,7 +338,6 @@ async def adm_admins(cb: CallbackQuery):
         admins = (await s.execute(select(Admin))).scalars().all()
     txt = "👑 <b>Админы:</b>\n\n"
     txt += "\n".join(f"<code>{a.user_id}</code> @{a.username or '—'}" for a in admins) or "Пока никого"
-    txt += "\n\nНажми на пользователя → «👑 Выдать админку», чтобы добавить."
     await cb.message.edit_text(txt, reply_markup=admin_menu(), parse_mode="HTML"); await cb.answer()
 
 @router.callback_query(F.data == "adm:back")
@@ -415,6 +372,12 @@ async def open_case(cb: CallbackQuery):
         await s.commit()
         em = {"common":"⚪","rare":"🔵","epic":"🟣","legendary":"🟡"}.get(ch.rarity,"⚪")
         await cb.message.edit_text(f"🎉 {em} <b>{ch.name}</b>\nРедкость: {ch.rarity}\nЦена: {ch.value_ton} TON", reply_markup=back_kb(), parse_mode="HTML")
+        await log_event(
+            f"🎁 <b>Открытие кейса</b>\n"
+            f"Юзер: <code>{u.id}</code> @{u.username or '—'}\n"
+            f"Кейс: <b>{c.name}</b>\n"
+            f"Выпало: {em} <b>{ch.name}</b> ({ch.rarity}) — {ch.value_ton} TON"
+        )
     await cb.answer()
 
 @router.callback_query(F.data == "menu:inventory")
@@ -454,9 +417,11 @@ async def start_web():
     await site.start()
 
 async def main():
+    global bot_instance
     await init_db()
     asyncio.create_task(start_web())
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot_instance = bot
     dp = Dispatcher()
     dp.include_router(router)
     await dp.start_polling(bot)

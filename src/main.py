@@ -26,9 +26,6 @@ MERCHANT_WALLET = "UQAafs2mOEwEejMtB7wJt95ic3OGazWkYM8JIhWoLFJ6xXXx"
 TONCENTER_API_KEY = "c5553dda75155499656c82ef3a1e8c01739cb91f6a4c54247d731ebf89c3f047"
 DB_URL = os.environ.get("DB_URL", "sqlite+aiosqlite:///nft_bot.db")
 
-PROMO_CODE = "pepe2027"
-PROMO_BONUS_STARS = 10
-
 bot_instance: Bot | None = None
 
 class Base(DeclarativeBase): pass
@@ -44,7 +41,6 @@ class User(Base):
     spent_ton: Mapped[float] = mapped_column(Numeric(18, 6), default=0)
     won_ton: Mapped[float] = mapped_column(Numeric(18, 6), default=0)
     is_banned: Mapped[bool] = mapped_column(Boolean, default=False)
-    promo_used: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 class Admin(Base):
@@ -121,46 +117,16 @@ async def cmd_start(m: Message):
         elif u.is_banned:
             await m.answer("🚫 Вы забанены."); return
 
-    try:
-        await m.answer_photo(
-            photo="https://i.imgur.com/8Q9Z9Q8.png",
-            caption=(
-                "🐸 <b>Добро пожаловать!</b>\n\n"
-                "Рад видеть тебя здесь. Пополняй баланс и забирай свои NFT 🚀\n\n"
-                f"🎁 <b>Промокод:</b> <code>{PROMO_CODE}</code>\n"
-                f"Введи <code>/promo {PROMO_CODE}</code> и получи <b>+{PROMO_BONUS_STARS} Stars</b>!\n\n"
-                "Выбери раздел:"
-            ),
-            reply_markup=main_menu(),
-            parse_mode="HTML"
-        )
-    except Exception:
-        await m.answer(
+    await m.answer_photo(
+        photo="https://i.imgur.com/8Q9Z9Q8.png",
+        caption=(
             "🐸 <b>Добро пожаловать!</b>\n\n"
-            f"🎁 Промокод: <code>{PROMO_CODE}</code>\n\nВыбери раздел:",
-            reply_markup=main_menu(),
-            parse_mode="HTML"
-        )
-
-@router.message(Command("promo"))
-async def cmd_promo(m: Message):
-    parts = m.text.split(maxsplit=1)
-    if len(parts) < 2:
-        await m.answer(f"Введи: <code>/promo {PROMO_CODE}</code>", parse_mode="HTML"); return
-    code = parts[1].strip().lower()
-    if code != PROMO_CODE:
-        await m.answer("❌ Неверный промокод"); return
-    async with async_session() as s:
-        u = await s.get(User, m.from_user.id)
-        if not u:
-            await m.answer("Сначала напиши /start"); return
-        if u.promo_used:
-            await m.answer("⚠️ Ты уже активировал этот промокод"); return
-        u.promo_used = True
-        u.balance_stars += PROMO_BONUS_STARS
-        await s.commit()
-    await log_event(f"🎁 <b>Промокод</b> активирован\nЮзер: <code>{m.from_user.id}</code> @{m.from_user.username or '—'}\n+{PROMO_BONUS_STARS} Stars")
-    await m.answer(f"✅ Промокод активирован! Зачислено <b>+{PROMO_BONUS_STARS} Stars</b>", parse_mode="HTML")
+            "Рад видеть тебя здесь. Пополняй баланс и забирай свои NFT 🚀\n\n"
+            "Выбери раздел:"
+        ),
+        reply_markup=main_menu(),
+        parse_mode="HTML"
+    )
 
 @router.message(Command("admin"))
 async def cmd_admin(m: Message):
@@ -335,15 +301,12 @@ async def check_deposit(cb: CallbackQuery):
     paid = False
     for tx in data.get("transactions", []):
         msg = tx.get("in_msg")
-        if not msg:
-            continue
+        if not msg: continue
         raw_value = msg.get("value")
-        if raw_value is None:
-            continue
+        if raw_value is None: continue
         value = int(raw_value) / 1e9
         if msg.get("message", "") == comment and value >= amount - 0.01:
-            paid = True
-            break
+            paid = True; break
 
     if paid:
         async with async_session() as s:
@@ -366,14 +329,12 @@ async def menu_deposit_stars(cb: CallbackQuery, state: FSMContext):
 async def stars_amount(m: Message, state: FSMContext):
     try:
         amount = int(m.text.strip())
-        if amount < 50:
-            raise ValueError
+        if amount < 50: raise ValueError
     except ValueError:
         await m.answer("❌ Введи целое число, минимум 50:"); return
     await state.clear()
     await m.answer(
-        f"⭐ <b>Оплата {amount} Stars</b>\n\n"
-        "Нажми кнопку ниже, чтобы перейти к оплате:",
+        f"⭐ <b>Оплата {amount} Stars</b>\n\nНажми кнопку ниже, чтобы перейти к оплате:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=f"⭐ Оплатить {amount} Stars", callback_data=f"stars_pay:{amount}")],
             [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:pay")],
@@ -421,19 +382,16 @@ async def check_payments_loop():
                     data = await resp.json()
                 for tx in data.get("transactions", []):
                     msg = tx.get("in_msg")
-                    if not msg:
-                        continue
+                    if not msg: continue
                     comment = msg.get("message", "")
                     raw_value = msg.get("value")
-                    if raw_value is None:
-                        continue
+                    if raw_value is None: continue
                     value = int(raw_value) / 1e9
                     if comment.startswith("deposit_") and value >= 1:
                         uid = int(comment.split("_")[1])
                         async with async_session() as s:
                             u = await s.get(User, uid)
-                            if not u:
-                                continue
+                            if not u: continue
                             u.balance_ton += value
                             await s.commit()
                             await log_event(f"💳 Автопополнение TON: <code>{uid}</code> +{value:.2f}")
@@ -462,7 +420,6 @@ async def main():
     await bot.set_my_commands([
         BotCommand(command="start", description="Запустить бота"),
         BotCommand(command="admin", description="Админ-панель"),
-        BotCommand(command="promo", description="Промокод"),
     ])
 
     dp = Dispatcher(storage=MemoryStorage())

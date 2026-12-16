@@ -125,18 +125,9 @@ def pick_item(items):
 
 def main_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎁 Кейсы", callback_data="menu:cases")],
-        [InlineKeyboardButton(text="🎒 Инвентарь", callback_data="menu:inventory")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="menu:profile")],
         [InlineKeyboardButton(text="💳 Пополнить", callback_data="menu:deposit")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_USERNAME}")],
-    ])
-
-def cases_menu():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎁 Бесплатный", callback_data="case:open:1")],
-        [InlineKeyboardButton(text="💎 Премиум (1.5 TON)", callback_data="case:open:2")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:main")],
     ])
 
 def back_kb():
@@ -374,53 +365,6 @@ async def adm_back(cb: CallbackQuery):
 @router.callback_query(F.data == "menu:main")
 async def menu_main(cb: CallbackQuery):
     await cb.message.edit_text("Главное меню:", reply_markup=main_menu()); await cb.answer()
-
-@router.callback_query(F.data == "menu:cases")
-async def menu_cases(cb: CallbackQuery):
-    await cb.message.edit_text("🎁 Выбери кейс:", reply_markup=cases_menu()); await cb.answer()
-
-@router.callback_query(F.data.startswith("case:open:"))
-async def open_case(cb: CallbackQuery):
-    cid = int(cb.data.split(":")[2])
-    async with async_session() as s:
-        u = await s.get(User, cb.from_user.id); c = await s.get(Case, cid)
-        if not u or u.is_banned: await cb.answer("🚫 Доступ запрещён"); return
-        if not c: await cb.answer("Нет кейса"); return
-        if not c.is_free:
-            if u.balance_ton < c.price_ton: await cb.answer("Мало TON"); return
-            u.balance_ton -= c.price_ton
-            u.spent_ton += c.price_ton
-        items = (await s.execute(select(CaseItem).where(CaseItem.case_id == cid))).scalars().all()
-        if not items: await cb.answer("Пусто"); return
-        ch, ss, cs, h = pick_item(items)
-        s.add(NFT(owner_id=u.id, name=ch.name, rarity=ch.rarity, value_ton=ch.value_ton))
-        s.add(CaseOpen(user_id=u.id, case_id=cid, item_id=ch.id, server_seed=ss, client_seed=cs, result_hash=h))
-        u.cases_opened += 1; u.nfts_received += 1
-        u.won_ton += ch.value_ton
-        await s.commit()
-        em = {"common":"⚪","rare":"🔵","epic":"🟣","legendary":"🟡"}.get(ch.rarity,"⚪")
-        await cb.message.edit_text(f"🎉 {em} <b>{ch.name}</b>\nРедкость: {ch.rarity}\nЦена: {ch.value_ton} TON", reply_markup=back_kb(), parse_mode="HTML")
-        await log_event(
-            f"🎁 <b>Открытие кейса</b>\n"
-            f"Юзер: <code>{u.id}</code> @{u.username or '—'}\n"
-            f"Кейс: <b>{c.name}</b>\n"
-            f"Выпало: {em} <b>{ch.name}</b> ({ch.rarity}) — {ch.value_ton} TON"
-        )
-    await cb.answer()
-
-@router.callback_query(F.data == "menu:inventory")
-async def menu_inventory(cb: CallbackQuery):
-    async with async_session() as s:
-        u = await s.get(User, cb.from_user.id)
-        if u and u.is_banned:
-            await cb.answer("🚫 Вы забанены"); return
-        nfts = (await s.execute(select(NFT).where(NFT.owner_id == cb.from_user.id))).scalars().all()
-    if not nfts:
-        await cb.message.edit_text("🎒 Пусто. Открой кейс!", reply_markup=back_kb())
-    else:
-        txt = "\n".join(f"<b>{n.name}</b> — {n.value_ton} TON" for n in nfts)
-        await cb.message.edit_text(f"🎒 <b>Инвентарь:</b>\n\n{txt}", reply_markup=back_kb(), parse_mode="HTML")
-    await cb.answer()
 
 @router.callback_query(F.data == "menu:profile")
 async def menu_profile(cb: CallbackQuery):

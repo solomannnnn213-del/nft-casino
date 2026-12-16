@@ -6,7 +6,7 @@ from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
-    WebAppInfo, BotCommand, LabeledPrice, PreCheckoutQuery
+    WebAppInfo, BotCommand, LabeledPrice, PreCheckoutQuery, FSInputFile
 )
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -89,6 +89,9 @@ class GiveState(StatesGroup):
     wait_amount = State()
 
 class DepositState(StatesGroup):
+    wait_amount = State()
+
+class StarsDepositState(StatesGroup):
     wait_amount = State()
 
 engine = create_async_engine(DB_URL, echo=False)
@@ -176,7 +179,18 @@ async def cmd_start(m: Message):
             await log_event(f"🆕 <b>Новый пользователь</b>\n<code>{m.from_user.id}</code> @{m.from_user.username or '—'}")
         elif u.is_banned:
             await m.answer("🚫 Вы забанены."); return
-    await m.answer("👋 Привет! Выбери раздел:", reply_markup=main_menu())
+
+    # Приветствие с Pepe (картинка по ссылке)
+    await m.answer_photo(
+        photo="https://i.imgur.com/8Q9Z9Q8.png",  # ← если не откроется, скажи, поменяю на другую
+        caption=(
+            "🐸 <b>Добро пожаловать!</b>\n\n"
+            "Рад видеть тебя здесь. Пополняй баланс, открывай кейсы и забирай свои NFT 🚀\n\n"
+            "Выбери раздел ниже:"
+        ),
+        reply_markup=main_menu(),
+        parse_mode="HTML"
+    )
 
 @router.message(Command("admin"))
 async def cmd_admin(m: Message):
@@ -184,6 +198,7 @@ async def cmd_admin(m: Message):
         await m.answer("⛔ Нет доступа"); return
     await m.answer("🛠 <b>Админ-панель</b>", reply_markup=admin_menu(), parse_mode="HTML")
 
+# ============ АДМИНКА ============
 @router.callback_query(F.data == "adm:stats")
 async def adm_stats(cb: CallbackQuery):
     if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
@@ -379,6 +394,7 @@ async def adm_admins(cb: CallbackQuery):
 async def adm_back(cb: CallbackQuery):
     await cb.message.edit_text("🛠 <b>Админ-панель</b>", reply_markup=admin_menu(), parse_mode="HTML"); await cb.answer()
 
+# ============ МЕНЮ ============
 @router.callback_query(F.data == "menu:main")
 async def menu_main(cb: CallbackQuery):
     await cb.message.edit_text("Главное меню:", reply_markup=main_menu()); await cb.answer()
@@ -399,7 +415,7 @@ async def menu_profile(cb: CallbackQuery):
         reply_markup=back_kb(), parse_mode="HTML"
     ); await cb.answer()
 
-# ================= TON ПЛАТЕЖИ =================
+# ============ TON ============
 @router.callback_query(F.data == "menu:deposit")
 async def menu_deposit(cb: CallbackQuery, state: FSMContext):
     await state.set_state(DepositState.wait_amount)
@@ -469,34 +485,37 @@ async def check_deposit(cb: CallbackQuery):
     else:
         await cb.message.edit_text("⏳ Оплата ещё не поступила. Подожди минуту.", reply_markup=back_kb())
 
-# ================= TELEGRAM STARS =================
+# ============ STARS (минимум 50, своя сумма) ============
 @router.callback_query(F.data == "menu:deposit_stars")
-async def menu_deposit_stars(cb: CallbackQuery):
+async def menu_deposit_stars(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(StarsDepositState.wait_amount)
     await cb.message.edit_text(
-        "⭐ <b>Пополнение Stars</b>\n\nВыбери пакет:",
+        "⭐ <b>Пополнение Stars</b>\n\n"
+        "Введи количество Stars (минимум <b>50</b>):",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⭐ 1 Star (тест)", callback_data="stars:1")],
-            [InlineKeyboardButton(text="⭐ 50 Stars", callback_data="stars:50")],
-            [InlineKeyboardButton(text="⭐ 100 Stars", callback_data="stars:100")],
-            [InlineKeyboardButton(text="⭐ 250 Stars", callback_data="stars:250")],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:pay")],
+            [InlineKeyboardButton(text="Отмена", callback_data="menu:pay")]
         ]),
         parse_mode="HTML"
     )
     await cb.answer()
 
-@router.callback_query(F.data.startswith("stars:"))
-async def stars_pay(cb: CallbackQuery):
-    amount = int(cb.data.split(":")[1])
-    await cb.message.answer_invoice(
+@router.message(StarsDepositState.wait_amount)
+async def stars_amount(m: Message, state: FSMContext):
+    try:
+        amount = int(m.text.strip())
+        if amount < 50: raise ValueError
+    except ValueError:
+        await m.answer("❌ Минимум 50 Stars. Введи целое число ≥ 50:")
+        return
+    await state.clear()
+    await m.answer_invoice(
         title=f"Пополнение {amount} Stars",
         description=f"Зачисление {amount} звёзд на баланс бота",
-        payload=f"stars_{cb.from_user.id}_{amount}",
+        payload=f"stars_{m.from_user.id}_{amount}",
         provider_token="",
         currency="XTR",
         prices=[LabeledPrice(label=f"{amount} Stars", amount=amount)],
     )
-    await cb.answer()
 
 @router.pre_checkout_query()
 async def pre_checkout(query: PreCheckoutQuery):
@@ -514,7 +533,7 @@ async def successful_payment(m: Message):
     await log_event(f"⭐ <b>Пополнение Stars</b>\nЮзер: <code>{m.from_user.id}</code>\n+{amount} Stars")
     await m.answer(f"✅ Зачислено <b>{amount} Stars</b>!", parse_mode="HTML")
 
-# ================= АВТОПРОВЕРКА TON =================
+# ============ АВТОПРОВЕРКА TON ============
 async def check_payments_loop():
     while True:
         await asyncio.sleep(60)

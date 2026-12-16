@@ -121,18 +121,27 @@ async def cmd_start(m: Message):
         elif u.is_banned:
             await m.answer("🚫 Вы забанены."); return
 
-    await m.answer_photo(
-        photo="https://i.imgur.com/8Q9Z9Q8.png",
-        caption=(
+    # Отдельное сообщение с Pepe (фото)
+    try:
+        await m.answer_photo(
+            photo="https://i.imgur.com/8Q9Z9Q8.png",
+            caption=(
+                "🐸 <b>Добро пожаловать!</b>\n\n"
+                "Рад видеть тебя здесь. Пополняй баланс и забирай свои NFT 🚀\n\n"
+                f"🎁 <b>Промокод:</b> <code>{PROMO_CODE}</code>\n"
+                f"Введи <code>/promo {PROMO_CODE}</code> и получи <b>+{PROMO_BONUS_STARS} Stars</b>!"
+            ),
+            parse_mode="HTML"
+        )
+    except Exception:
+        await m.answer(
             "🐸 <b>Добро пожаловать!</b>\n\n"
-            "Рад видеть тебя здесь. Пополняй баланс и забирай свои NFT 🚀\n\n"
-            f"🎁 <b>Промокод:</b> <code>{PROMO_CODE}</code>\n"
-            f"Введи <code>/promo {PROMO_CODE}</code> и получи <b>+{PROMO_BONUS_STARS} Stars</b>!\n\n"
-            "Выбери раздел ниже:"
-        ),
-        reply_markup=main_menu(),
-        parse_mode="HTML"
-    )
+            f"🎁 Промокод: <code>{PROMO_CODE}</code>",
+            parse_mode="HTML"
+        )
+
+    # Отдельное сообщение с меню (текстовое, чтобы edit_text работал)
+    await m.answer("Выбери раздел:", reply_markup=main_menu())
 
 @router.message(Command("promo"))
 async def cmd_promo(m: Message):
@@ -292,8 +301,11 @@ async def menu_deposit(cb: CallbackQuery, state: FSMContext):
 
 @router.message(DepositState.wait_amount)
 async def deposit_amount(m: Message, state: FSMContext):
-    try: amount = float(m.text.strip().replace(",", ".")); assert amount > 0
-    except: await m.answer("❌ Введи положительное число"); return
+    try:
+        amount = float(m.text.strip().replace(",", "."))
+        assert amount > 0
+    except:
+        await m.answer("❌ Введи положительное число"); return
     await state.clear()
     nano = int(amount * 1_000_000_000)
     comment = f"deposit_{m.from_user.id}"
@@ -316,16 +328,30 @@ async def check_deposit(cb: CallbackQuery):
         url = "https://toncenter.com/api/v3/transactions"
         params = {"account": MERCHANT_WALLET, "limit": 20, "api_key": TONCENTER_API_KEY}
         try:
-            async with session.get(url, params=params) as resp: data = await resp.json()
-        except Exception as e: await cb.message.answer(f"❌ Ошибка: {e}"); return
-    paid = any(
-        tx.get("in_msg", {}).get("message", "") == comment and int(tx.get("in_msg", {}).get("value", 0)) / 1e9 >= amount - 0.01
-        for tx in data.get("transactions", [])
-    )
+            async with session.get(url, params=params) as resp:
+                data = await resp.json()
+        except Exception as e:
+            await cb.message.answer(f"❌ Ошибка: {e}"); return
+
+    paid = False
+    for tx in data.get("transactions", []):
+        msg = tx.get("in_msg")
+        if not msg:
+            continue
+        raw_value = msg.get("value")
+        if raw_value is None:
+            continue
+        value = int(raw_value) / 1e9
+        if msg.get("message", "") == comment and value >= amount - 0.01:
+            paid = True
+            break
+
     if paid:
         async with async_session() as s:
             u = await s.get(User, cb.from_user.id)
-            if u: u.balance_ton += amount; await s.commit()
+            if u:
+                u.balance_ton += amount
+                await s.commit()
         await log_event(f"💳 Пополнение TON: <code>{cb.from_user.id}</code> +{amount}")
         await cb.message.edit_text(f"✅ Зачислено +{amount} TON", reply_markup=back_kb())
     else:
@@ -339,8 +365,11 @@ async def menu_deposit_stars(cb: CallbackQuery, state: FSMContext):
 
 @router.message(StarsDepositState.wait_amount)
 async def stars_amount(m: Message, state: FSMContext):
-    try: amount = int(m.text.strip()); assert amount >= 50
-    except: await m.answer("❌ Минимум 50 Stars. Введи целое число ≥ 50:"); return
+    try:
+        amount = int(m.text.strip())
+        assert amount >= 50
+    except:
+        await m.answer("❌ Минимум 50 Stars. Введи целое число ≥ 50:"); return
     await state.clear()
     await m.answer_invoice(
         title=f"Пополнение {amount} Stars",
@@ -361,7 +390,9 @@ async def successful_payment(m: Message):
     amount = int(payload.split("_")[2])
     async with async_session() as s:
         u = await s.get(User, m.from_user.id)
-        if u: u.balance_stars += amount; await s.commit()
+        if u:
+            u.balance_stars += amount
+            await s.commit()
     await log_event(f"⭐ Пополнение Stars: <code>{m.from_user.id}</code> +{amount}")
     await m.answer(f"✅ Зачислено <b>{amount} Stars</b>!", parse_mode="HTML")
 
@@ -372,16 +403,23 @@ async def check_payments_loop():
             async with ClientSession() as session:
                 url = "https://toncenter.com/api/v3/transactions"
                 params = {"account": MERCHANT_WALLET, "limit": 30, "api_key": TONCENTER_API_KEY}
-                async with session.get(url, params=params) as resp: data = await resp.json()
+                async with session.get(url, params=params) as resp:
+                    data = await resp.json()
                 for tx in data.get("transactions", []):
-                    msg = tx.get("in_msg", {})
+                    msg = tx.get("in_msg")
+                    if not msg:
+                        continue
                     comment = msg.get("message", "")
-                    value = int(msg.get("value", 0)) / 1e9
+                    raw_value = msg.get("value")
+                    if raw_value is None:
+                        continue
+                    value = int(raw_value) / 1e9
                     if comment.startswith("deposit_") and value >= 1:
                         uid = int(comment.split("_")[1])
                         async with async_session() as s:
                             u = await s.get(User, uid)
-                            if not u: continue
+                            if not u:
+                                continue
                             u.balance_ton += value
                             await s.commit()
                             await log_event(f"💳 Автопополнение TON: <code>{uid}</code> +{value:.2f}")

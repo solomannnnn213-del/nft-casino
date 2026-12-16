@@ -18,16 +18,11 @@ from sqlalchemy import BigInteger, String, Integer, DateTime, ForeignKey, Boolea
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
-from pytonpay import PyTonPay, Currency
-from pytonpay.contrib.aiogram import PyTonPayMiddleware, send_invoice_message
-
 BOT_TOKEN = "9252741657:AAE3g7Jijq6DDXzEvcxuESq4He1oEgYhvgY"
 WEBAPP_URL = "https://solomannnnn213-del.github.io/nft-casino/"
 ADMIN_IDS = [7680859962]
 LOG_CHAT_ID = -5545771474
 SUPPORT_USERNAME = "soloman_seller"
-MERCHANT_WALLET = "UQAafs2mOEwEejMtB7wJt95ic3OGazWkYM8JIhWoLFJ6xXXx"
-TONPAY_SECRET = "solomon_boss_2026"
 DB_URL = os.environ.get("DB_URL", "sqlite+aiosqlite:///nft_bot.db")
 
 bot_instance: Bot | None = None
@@ -387,15 +382,8 @@ async def menu_profile(cb: CallbackQuery):
     ); await cb.answer()
 
 @router.callback_query(F.data == "menu:deposit")
-async def menu_deposit(cb: CallbackQuery, pytonpay: PyTonPay):
-    invoice = await pytonpay.create_invoice(
-        amount=1.0,
-        currency=Currency.TON,
-        order_id=f"deposit_{cb.from_user.id}_{secrets.token_hex(4)}",
-        description="Пополнение баланса в NFT-боте",
-    )
-    await send_invoice_message(message=cb.message, invoice=invoice)
-    await cb.answer()
+async def menu_deposit(cb: CallbackQuery):
+    await cb.message.edit_text("💳 Пополнение временно недоступно", reply_markup=back_kb()); await cb.answer()
 
 async def health(request):
     return web.Response(text="ok")
@@ -421,14 +409,7 @@ async def main():
         BotCommand(command="admin", description="Админ-панель"),
     ])
 
-    pay_client = PyTonPay(
-        merchant_wallet=MERCHANT_WALLET,
-        secret_key=TONPAY_SECRET,
-        testnet=True,
-    )
-
     dp = Dispatcher(storage=MemoryStorage())
-    dp.update.middleware(PyTonPayMiddleware(pay_client))
     dp.include_router(router)
     await dp.start_polling(bot)
 

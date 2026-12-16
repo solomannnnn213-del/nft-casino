@@ -18,6 +18,7 @@ BOT_TOKEN = "9252741657:AAE3g7Jijq6DDXzEvcxuESq4He1oEgYhvgY"
 WEBAPP_URL = "https://solomannnnn213-del.github.io/nft-casino/"
 ADMIN_IDS = [7680859962]
 LOG_CHAT_ID = -5545771474
+SUPPORT_USERNAME = "soloman_seller"
 DB_URL = os.environ.get("DB_URL", "sqlite+aiosqlite:///nft_bot.db")
 
 bot_instance: Bot | None = None
@@ -34,6 +35,7 @@ class User(Base):
     nfts_received: Mapped[int] = mapped_column(Integer, default=0)
     spent_ton: Mapped[float] = mapped_column(Numeric(18, 6), default=0)
     won_ton: Mapped[float] = mapped_column(Numeric(18, 6), default=0)
+    is_banned: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 class NFT(Base):
@@ -123,10 +125,11 @@ def pick_item(items):
 
 def main_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🚀 Открыть приложение", web_app=WebAppInfo(url=WEBAPP_URL))],
         [InlineKeyboardButton(text="🎁 Кейсы", callback_data="menu:cases")],
         [InlineKeyboardButton(text="🎒 Инвентарь", callback_data="menu:inventory")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="menu:profile")],
+        [InlineKeyboardButton(text="💳 Пополнить", callback_data="menu:deposit")],
+        [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_USERNAME}")],
     ])
 
 def cases_menu():
@@ -159,10 +162,13 @@ async def is_admin(user_id: int) -> bool:
 @router.message(CommandStart())
 async def cmd_start(m: Message):
     async with async_session() as s:
-        if not await s.get(User, m.from_user.id):
+        u = await s.get(User, m.from_user.id)
+        if not u:
             s.add(User(id=m.from_user.id, username=m.from_user.username))
             await s.commit()
             await log_event(f"🆕 <b>Новый пользователь</b>\n<code>{m.from_user.id}</code> @{m.from_user.username or '—'}")
+        elif u.is_banned:
+            await m.answer("🚫 Вы забанены."); return
     await m.answer("👋 Привет! Выбери раздел:", reply_markup=main_menu())
 
 @router.message(Command("admin"))
@@ -180,8 +186,8 @@ async def adm_stats(cb: CallbackQuery):
         cases_opened = await s.scalar(select(func.coalesce(func.sum(User.cases_opened), 0)))
         spent = await s.scalar(select(func.coalesce(func.sum(User.spent_ton), 0)))
         won = await s.scalar(select(func.coalesce(func.sum(User.won_ton), 0)))
-        latest = (await s.execute(select(User).order_by(User.created_at.desc()).limit(1))).scalar_one_or_none()
-    last_txt = f"@{latest.username}" if latest and latest.username else (str(latest.id) if latest else "—")
+        total_bal = await s.scalar(select(func.coalesce(func.sum(User.balance_ton), 0)))
+    profit = float(spent) - float(won)
     await cb.message.edit_text(
         f"📊 <b>Общая статистика</b>\n\n"
         f"👥 Пользователей: <b>{users}</b>\n"
@@ -189,7 +195,8 @@ async def adm_stats(cb: CallbackQuery):
         f"🎨 NFT выдано: <b>{nfts}</b>\n"
         f"💸 Потрачено: <b>{float(spent):.2f} TON</b>\n"
         f"🏆 Выиграно: <b>{float(won):.2f} TON</b>\n"
-        f"🆕 Последний: <b>{last_txt}</b>",
+        f"📈 Профит: <b>{profit:.2f} TON</b>\n"
+        f"💼 Баланс всех юзеров: <b>{float(total_bal):.2f} TON</b>",
         reply_markup=admin_menu(), parse_mode="HTML"
     ); await cb.answer()
 
@@ -197,17 +204,18 @@ async def adm_stats(cb: CallbackQuery):
 async def adm_users(cb: CallbackQuery):
     if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
     async with async_session() as s:
-        users = (await s.execute(select(User).order_by(User.created_at.desc()).limit(10))).scalars().all()
+        users = (await s.execute(select(User).order_by(User.created_at.desc()).limit(20))).scalars().all()
     rows = []
     for u in users:
         name = f"@{u.username}" if u.username else str(u.id)
+        ban_mark = " 🚫" if u.is_banned else ""
         rows.append([InlineKeyboardButton(
-            text=f"👤 {name} | {float(u.balance_ton):.1f} TON",
+            text=f"{name} | {float(u.balance_ton):.1f} TON{ban_mark}",
             callback_data=f"adm:user:{u.id}"
         )])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:back")])
     await cb.message.edit_text(
-        "👥 <b>Последние 10 пользователей:</b>\nНажми на пользователя:",
+        "👥 <b>Пользователи</b> (последние 20):\nНажми на пользователя:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         parse_mode="HTML"
     ); await cb.answer()
@@ -223,6 +231,10 @@ async def adm_user(cb: CallbackQuery):
     name = f"@{u.username}" if u.username else str(u.id)
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(
+            text="🚫 Разбанить" if u.is_banned else "🚫 Забанить",
+            callback_data=f"adm:ban:{uid}"
+        )],
+        [InlineKeyboardButton(
             text="❌ Снять админку" if is_adm else "👑 Выдать админку",
             callback_data=f"adm:toggle:{uid}"
         )],
@@ -237,9 +249,24 @@ async def adm_user(cb: CallbackQuery):
         f"🎨 NFT: <b>{u.nfts_received}</b>\n"
         f"💸 Потратил: <b>{float(u.spent_ton):.2f} TON</b>\n"
         f"🏆 Выиграл: <b>{float(u.won_ton):.2f} TON</b>\n"
-        f"👑 Админ: <b>{'да' if is_adm else 'нет'}</b>",
+        f"👑 Админ: <b>{'да' if is_adm else 'нет'}</b>\n"
+        f"🚫 Бан: <b>{'да' if u.is_banned else 'нет'}</b>",
         reply_markup=kb, parse_mode="HTML"
     ); await cb.answer()
+
+@router.callback_query(F.data.startswith("adm:ban:"))
+async def adm_ban(cb: CallbackQuery):
+    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    uid = int(cb.data.split(":")[2])
+    async with async_session() as s:
+        u = await s.get(User, uid)
+        if not u: await cb.answer("Не найден"); return
+        u.is_banned = not u.is_banned
+        await s.commit()
+        status = "забанен" if u.is_banned else "разбанен"
+        await log_event(f"🚫 <b>{status}</b>: <code>{uid}</code> @{u.username or '—'}\nАдмин: <code>{cb.from_user.id}</code>")
+    await cb.answer(f"Пользователь {status}")
+    await adm_user(cb)
 
 @router.callback_query(F.data.startswith("adm:toggle:"))
 async def adm_toggle(cb: CallbackQuery):
@@ -357,6 +384,7 @@ async def open_case(cb: CallbackQuery):
     cid = int(cb.data.split(":")[2])
     async with async_session() as s:
         u = await s.get(User, cb.from_user.id); c = await s.get(Case, cid)
+        if not u or u.is_banned: await cb.answer("🚫 Доступ запрещён"); return
         if not c: await cb.answer("Нет кейса"); return
         if not c.is_free:
             if u.balance_ton < c.price_ton: await cb.answer("Мало TON"); return
@@ -383,6 +411,9 @@ async def open_case(cb: CallbackQuery):
 @router.callback_query(F.data == "menu:inventory")
 async def menu_inventory(cb: CallbackQuery):
     async with async_session() as s:
+        u = await s.get(User, cb.from_user.id)
+        if u and u.is_banned:
+            await cb.answer("🚫 Вы забанены"); return
         nfts = (await s.execute(select(NFT).where(NFT.owner_id == cb.from_user.id))).scalars().all()
     if not nfts:
         await cb.message.edit_text("🎒 Пусто. Открой кейс!", reply_markup=back_kb())
@@ -395,6 +426,8 @@ async def menu_inventory(cb: CallbackQuery):
 async def menu_profile(cb: CallbackQuery):
     async with async_session() as s:
         u = await s.get(User, cb.from_user.id)
+        if u and u.is_banned:
+            await cb.answer("🚫 Вы забанены"); return
     await cb.message.edit_text(
         f"👤 <b>Профиль</b>\n\nID: <code>{u.id}</code>\nTON: <b>{u.balance_ton}</b>\nStars: <b>{u.balance_stars}</b>\nКейсов: <b>{u.cases_opened}</b>\nNFT: <b>{u.nfts_received}</b>",
         reply_markup=back_kb(), parse_mode="HTML"

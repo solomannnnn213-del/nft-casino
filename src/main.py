@@ -135,9 +135,15 @@ def pick_item(items):
 def main_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👤 Профиль", callback_data="menu:profile")],
-        [InlineKeyboardButton(text="💎 Пополнить TON", callback_data="menu:deposit")],
-        [InlineKeyboardButton(text="⭐ Пополнить Stars", callback_data="menu:deposit_stars")],
+        [InlineKeyboardButton(text="💳 Оплата", callback_data="menu:pay")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_USERNAME}")],
+    ])
+
+def pay_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💎 TON", callback_data="menu:deposit")],
+        [InlineKeyboardButton(text="⭐ Stars", callback_data="menu:deposit_stars")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:main")],
     ])
 
 def back_kb():
@@ -177,6 +183,11 @@ async def cmd_admin(m: Message):
     if not await is_admin(m.from_user.id):
         await m.answer("⛔ Нет доступа"); return
     await m.answer("🛠 <b>Админ-панель</b>", reply_markup=admin_menu(), parse_mode="HTML")
+
+@router.callback_query(F.data == "menu:pay")
+async def menu_pay(cb: CallbackQuery):
+    await cb.message.edit_text("💳 <b>Оплата</b>\n\nВыбери способ:", reply_markup=pay_menu(), parse_mode="HTML")
+    await cb.answer()
 
 @router.callback_query(F.data == "adm:stats")
 async def adm_stats(cb: CallbackQuery):
@@ -396,7 +407,7 @@ async def menu_deposit(cb: CallbackQuery, state: FSMContext):
         "💎 <b>Пополнение TON</b>\n\n"
         "Введи сумму в TON, которую хочешь пополнить (например: <code>5</code> или <code>10.5</code>):",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Отмена", callback_data="menu:main")]
+            [InlineKeyboardButton(text="Отмена", callback_data="menu:pay")]
         ]),
         parse_mode="HTML"
     )
@@ -421,7 +432,7 @@ async def deposit_amount(m: Message, state: FSMContext):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=f"💎 Оплатить {amount} TON", url=link)],
             [InlineKeyboardButton(text="✅ Я оплатил", callback_data=f"menu:check_deposit:{amount}")],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:main")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:pay")],
         ]),
         parse_mode="HTML"
     )
@@ -467,7 +478,7 @@ async def menu_deposit_stars(cb: CallbackQuery):
             [InlineKeyboardButton(text="⭐ 50 Stars", callback_data="stars:50")],
             [InlineKeyboardButton(text="⭐ 100 Stars", callback_data="stars:100")],
             [InlineKeyboardButton(text="⭐ 250 Stars", callback_data="stars:250")],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:main")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:pay")],
         ]),
         parse_mode="HTML"
     )

@@ -2,4 +2,3 @@ aiogram>=3.7.0
 sqlalchemy[asyncio]>=2.0
 aiosqlite
 greenlet
-pytonpay[aiogram]

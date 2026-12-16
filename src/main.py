@@ -7,6 +7,8 @@ from aiogram.filters import CommandStart, Command
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 
 from sqlalchemy import BigInteger, String, Integer, DateTime, ForeignKey, Boolean, Numeric, select, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -27,6 +29,8 @@ class User(Base):
     balance_stars: Mapped[int] = mapped_column(Integer, default=0)
     cases_opened: Mapped[int] = mapped_column(Integer, default=0)
     nfts_received: Mapped[int] = mapped_column(Integer, default=0)
+    spent_ton: Mapped[float] = mapped_column(Numeric(18, 6), default=0)
+    won_ton: Mapped[float] = mapped_column(Numeric(18, 6), default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 class NFT(Base):
@@ -62,11 +66,25 @@ class CaseOpen(Base):
     server_seed: Mapped[str] = mapped_column(String(128))
     client_seed: Mapped[str] = mapped_column(String(128))
     result_hash: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 class Admin(Base):
     __tablename__ = "admins"
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+class Log(Base):
+    __tablename__ = "logs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    admin_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    action: Mapped[str] = mapped_column(String(64))
+    detail: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+class GiveState(StatesGroup):
+    wait_user = State()
+    wait_amount = State()
 
 engine = create_async_engine(DB_URL, echo=False)
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -124,6 +142,9 @@ def admin_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📊 Статистика", callback_data="adm:stats")],
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="adm:users")],
+        [InlineKeyboardButton(text="👑 Админы", callback_data="adm:admins")],
+        [InlineKeyboardButton(text="💰 Выдать баланс", callback_data="adm:give")],
+        [InlineKeyboardButton(text="📜 Логи", callback_data="adm:logs")],
         [InlineKeyboardButton(text="⬅️ В меню", callback_data="menu:main")],
     ])
 
@@ -134,6 +155,11 @@ async def is_admin(user_id: int) -> bool:
         return True
     async with async_session() as s:
         return bool(await s.get(Admin, user_id))
+
+async def add_log(user_id: int, action: str, detail: str = "", admin_id: int | None = None):
+    async with async_session() as s:
+        s.add(Log(user_id=user_id, admin_id=admin_id, action=action, detail=detail))
+        await s.commit()
 
 @router.message(CommandStart())
 async def cmd_start(m: Message):
@@ -156,13 +182,17 @@ async def adm_stats(cb: CallbackQuery):
         users = await s.scalar(select(func.count(User.id)))
         nfts = await s.scalar(select(func.count(NFT.id)))
         cases_opened = await s.scalar(select(func.coalesce(func.sum(User.cases_opened), 0)))
+        spent = await s.scalar(select(func.coalesce(func.sum(User.spent_ton), 0)))
+        won = await s.scalar(select(func.coalesce(func.sum(User.won_ton), 0)))
         latest = (await s.execute(select(User).order_by(User.created_at.desc()).limit(1))).scalar_one_or_none()
     last_txt = f"@{latest.username}" if latest and latest.username else (str(latest.id) if latest else "—")
     await cb.message.edit_text(
-        f"📊 <b>Статистика</b>\n\n"
+        f"📊 <b>Общая статистика</b>\n\n"
         f"👥 Пользователей: <b>{users}</b>\n"
         f"🎁 Открыто кейсов: <b>{cases_opened}</b>\n"
         f"🎨 NFT выдано: <b>{nfts}</b>\n"
+        f"💸 Потрачено: <b>{float(spent):.2f} TON</b>\n"
+        f"🏆 Выиграно: <b>{float(won):.2f} TON</b>\n"
         f"🆕 Последний: <b>{last_txt}</b>",
         reply_markup=admin_menu(), parse_mode="HTML"
     ); await cb.answer()
@@ -200,17 +230,19 @@ async def adm_user(cb: CallbackQuery):
             text="❌ Снять админку" if is_adm else "👑 Выдать админку",
             callback_data=f"adm:toggle:{uid}"
         )],
-        [InlineKeyboardButton(text="💰 Выдать 1 TON", callback_data=f"adm:add:{uid}:1")],
-        [InlineKeyboardButton(text="💰 Выдать 5 TON", callback_data=f"adm:add:{uid}:5")],
-        [InlineKeyboardButton(text="💵 Выдать 10 TON", callback_data=f"adm:add:{uid}:10")],
+        [InlineKeyboardButton(text="💰 Выдать баланс", callback_data=f"adm:giveuser:{uid}")],
+        [InlineKeyboardButton(text="📜 Логи юзера", callback_data=f"adm:ulogs:{uid}")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:users")],
     ])
     await cb.message.edit_text(
         f"👤 <b>{name}</b>\n"
-        f"ID: <code>{u.id}</code>\n"
-        f"Баланс: <b>{float(u.balance_ton):.2f} TON</b>\n"
-        f"Кейсов: <b>{u.cases_opened}</b> | NFT: <b>{u.nfts_received}</b>\n"
-        f"Админ: <b>{'да' if is_adm else 'нет'}</b>",
+        f"ID: <code>{u.id}</code>\n\n"
+        f"💰 Баланс: <b>{float(u.balance_ton):.2f} TON</b>\n"
+        f"🎁 Кейсов: <b>{u.cases_opened}</b>\n"
+        f"🎨 NFT: <b>{u.nfts_received}</b>\n"
+        f"💸 Потратил: <b>{float(u.spent_ton):.2f} TON</b>\n"
+        f"🏆 Выиграл: <b>{float(u.won_ton):.2f} TON</b>\n"
+        f"👑 Админ: <b>{'да' if is_adm else 'нет'}</b>",
         reply_markup=kb, parse_mode="HTML"
     ); await cb.answer()
 
@@ -221,28 +253,135 @@ async def adm_toggle(cb: CallbackQuery):
     async with async_session() as s:
         a = await s.get(Admin, uid)
         if a:
-            await s.delete(a)
-            await s.commit()
+            await s.delete(a); await s.commit()
+            await add_log(uid, "admin_removed", admin_id=cb.from_user.id)
             await cb.answer("Админка снята")
         else:
             u = await s.get(User, uid)
             s.add(Admin(user_id=uid, username=u.username if u else None))
             await s.commit()
+            await add_log(uid, "admin_added", admin_id=cb.from_user.id)
             await cb.answer("Админка выдана")
     await adm_user(cb)
 
-@router.callback_query(F.data.startswith("adm:add:"))
-async def adm_add(cb: CallbackQuery):
+@router.callback_query(F.data.startswith("adm:giveuser:"))
+async def adm_giveuser_start(cb: CallbackQuery, state: FSMContext):
     if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
-    _, _, uid_str, amt_str = cb.data.split(":")
-    uid = int(uid_str); amount = float(amt_str)
+    uid = int(cb.data.split(":")[2])
+    await state.update_data(give_uid=uid)
+    await state.set_state(GiveState.wait_amount)
+    await cb.message.edit_text(
+        "💰 Введи сумму TON, которую нужно выдать:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Отмена", callback_data="adm:cancel")]
+        ])
+    )
+    await cb.answer()
+
+@router.callback_query(F.data == "adm:give")
+async def adm_give(cb: CallbackQuery, state: FSMContext):
+    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    await state.clear()
+    await state.set_state(GiveState.wait_user)
+    await cb.message.edit_text(
+        "💰 Введи <b>@username</b> или <b>ID</b> пользователя:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Отмена", callback_data="adm:cancel")]
+        ]),
+        parse_mode="HTML"
+    )
+    await cb.answer()
+
+@router.message(GiveState.wait_user)
+async def give_wait_user(m: Message, state: FSMContext):
+    if not await is_admin(m.from_user.id): return
+    target = m.text.strip()
+    async with async_session() as s:
+        if target.startswith("@"):
+            u = (await s.execute(select(User).where(User.username == target[1:]))).scalar_one_or_none()
+        else:
+            try:
+                uid = int(target); u = await s.get(User, uid)
+            except ValueError:
+                u = None
+    if not u:
+        await m.answer("❌ Пользователь не найден. Попробуй ещё раз:")
+        return
+    await state.update_data(give_uid=u.id)
+    await state.set_state(GiveState.wait_amount)
+    await m.answer(f"Найден: <code>{u.id}</code> @{u.username or '—'}\nВведи сумму TON:", parse_mode="HTML")
+
+@router.message(GiveState.wait_amount)
+async def give_wait_amount(m: Message, state: FSMContext):
+    if not await is_admin(m.from_user.id): return
+    try: amount = float(m.text.strip())
+    except ValueError:
+        await m.answer("❌ Сумма должна быть числом. Попробуй ещё раз:")
+        return
+    data = await state.get_data()
+    uid = data.get("give_uid")
     async with async_session() as s:
         u = await s.get(User, uid)
-        if not u: await cb.answer("Не найден"); return
+        if not u:
+            await m.answer("Пользователь не найден"); await state.clear(); return
         u.balance_ton += amount
         await s.commit()
-    await cb.answer(f"+{amount} TON")
-    await adm_user(cb)
+    await add_log(uid, "balance_given", f"+{amount} TON", admin_id=m.from_user.id)
+    await state.clear()
+    await m.answer(f"✅ Выдано <b>{amount} TON</b> пользователю <code>{uid}</code>", parse_mode="HTML")
+
+@router.callback_query(F.data == "adm:cancel")
+async def adm_cancel(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await cb.message.edit_text("🛠 <b>Админ-панель</b>", reply_markup=admin_menu(), parse_mode="HTML")
+    await cb.answer()
+
+@router.callback_query(F.data.startswith("adm:ulogs:"))
+async def adm_ulogs(cb: CallbackQuery):
+    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    uid = int(cb.data.split(":")[2])
+    async with async_session() as s:
+        logs = (await s.execute(
+            select(Log).where(Log.user_id == uid).order_by(Log.created_at.desc()).limit(15)
+        )).scalars().all()
+    if not logs:
+        txt = "📜 Логов пока нет."
+    else:
+        txt = "📜 <b>Последние действия:</b>\n\n" + "\n".join(
+            f"• {l.created_at.strftime('%d.%m %H:%M')} — <b>{l.action}</b> {l.detail or ''}"
+            for l in logs
+        )
+    await cb.message.edit_text(
+        txt,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"adm:user:{uid}")]
+        ]),
+        parse_mode="HTML"
+    ); await cb.answer()
+
+@router.callback_query(F.data == "adm:logs")
+async def adm_logs(cb: CallbackQuery):
+    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    async with async_session() as s:
+        logs = (await s.execute(select(Log).order_by(Log.created_at.desc()).limit(20))).scalars().all()
+    if not logs:
+        txt = "📜 Логов пока нет."
+    else:
+        txt = "📜 <b>Последние 20 событий:</b>\n\n" + "\n".join(
+            f"• {l.created_at.strftime('%d.%m %H:%M')} — <code>{l.user_id}</code> <b>{l.action}</b> {l.detail or ''}"
+            for l in logs
+        )
+    await cb.message.edit_text(txt, reply_markup=admin_menu(), parse_mode="HTML"); await cb.answer()
+
+@router.callback_query(F.data == "adm:admins")
+async def adm_admins(cb: CallbackQuery):
+    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    async with async_session() as s:
+        admins = (await s.execute(select(Admin))).scalars().all()
+    txt = "👑 <b>Админы:</b>\n\n"
+    txt += "\n".join(f"<code>{a.user_id}</code> @{a.username or '—'}" for a in admins) or "Пока никого"
+    txt += "\n\nНажми на пользователя → «👑 Выдать админку», чтобы добавить."
+    await cb.message.edit_text(txt, reply_markup=admin_menu(), parse_mode="HTML"); await cb.answer()
 
 @router.callback_query(F.data == "adm:back")
 async def adm_back(cb: CallbackQuery):
@@ -265,12 +404,14 @@ async def open_case(cb: CallbackQuery):
         if not c.is_free:
             if u.balance_ton < c.price_ton: await cb.answer("Мало TON"); return
             u.balance_ton -= c.price_ton
+            u.spent_ton += c.price_ton
         items = (await s.execute(select(CaseItem).where(CaseItem.case_id == cid))).scalars().all()
         if not items: await cb.answer("Пусто"); return
         ch, ss, cs, h = pick_item(items)
         s.add(NFT(owner_id=u.id, name=ch.name, rarity=ch.rarity, value_ton=ch.value_ton))
         s.add(CaseOpen(user_id=u.id, case_id=cid, item_id=ch.id, server_seed=ss, client_seed=cs, result_hash=h))
         u.cases_opened += 1; u.nfts_received += 1
+        u.won_ton += ch.value_ton
         await s.commit()
         em = {"common":"⚪","rare":"🔵","epic":"🟣","legendary":"🟡"}.get(ch.rarity,"⚪")
         await cb.message.edit_text(f"🎉 {em} <b>{ch.name}</b>\nРедкость: {ch.rarity}\nЦена: {ch.value_ton} TON", reply_markup=back_kb(), parse_mode="HTML")

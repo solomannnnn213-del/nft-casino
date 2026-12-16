@@ -6,7 +6,7 @@ from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
-    WebAppInfo, BotCommand, LabeledPrice, PreCheckoutQuery, FSInputFile
+    WebAppInfo, BotCommand, LabeledPrice, PreCheckoutQuery
 )
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -27,6 +27,9 @@ MERCHANT_WALLET = "UQAafs2mOEwEejMtB7wJt95ic3OGazWkYM8JIhWoLFJ6xXXx"
 TONCENTER_API_KEY = "c5553dda75155499656c82ef3a1e8c01739cb91f6a4c54247d731ebf89c3f047"
 DB_URL = os.environ.get("DB_URL", "sqlite+aiosqlite:///nft_bot.db")
 
+PROMO_CODE = "pepe2027"      # работает в любом регистре
+PROMO_BONUS_STARS = 10       # сколько Stars даёт промокод
+
 bot_instance: Bot | None = None
 
 class Base(DeclarativeBase): pass
@@ -42,6 +45,7 @@ class User(Base):
     spent_ton: Mapped[float] = mapped_column(Numeric(18, 6), default=0)
     won_ton: Mapped[float] = mapped_column(Numeric(18, 6), default=0)
     is_banned: Mapped[bool] = mapped_column(Boolean, default=False)
+    promo_used: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 class NFT(Base):
@@ -180,17 +184,39 @@ async def cmd_start(m: Message):
         elif u.is_banned:
             await m.answer("🚫 Вы забанены."); return
 
-    # Приветствие с Pepe (картинка по ссылке)
+    # Приветствие с Pepe-стикером (картинка) + промокод
     await m.answer_photo(
-        photo="https://i.imgur.com/8Q9Z9Q8.png",  # ← если не откроется, скажи, поменяю на другую
+        photo="https://i.imgur.com/8Q9Z9Q8.png",
         caption=(
             "🐸 <b>Добро пожаловать!</b>\n\n"
             "Рад видеть тебя здесь. Пополняй баланс, открывай кейсы и забирай свои NFT 🚀\n\n"
+            f"🎁 <b>Промокод:</b> <code>{PROMO_CODE}</code>\n"
+            f"Введи <code>/promo {PROMO_CODE}</code> и получи <b>+{PROMO_BONUS_STARS} Stars</b>!\n\n"
             "Выбери раздел ниже:"
         ),
         reply_markup=main_menu(),
         parse_mode="HTML"
     )
+
+@router.message(Command("promo"))
+async def cmd_promo(m: Message):
+    parts = m.text.split(maxsplit=1)
+    if len(parts) < 2:
+        await m.answer(f"Введи: <code>/promo {PROMO_CODE}</code>", parse_mode="HTML"); return
+    code = parts[1].strip().lower()
+    if code != PROMO_CODE:
+        await m.answer("❌ Неверный промокод"); return
+    async with async_session() as s:
+        u = await s.get(User, m.from_user.id)
+        if not u:
+            await m.answer("Сначала напиши /start"); return
+        if u.promo_used:
+            await m.answer("⚠️ Ты уже активировал этот промокод"); return
+        u.promo_used = True
+        u.balance_stars += PROMO_BONUS_STARS
+        await s.commit()
+    await log_event(f"🎁 <b>Промокод</b> активирован\nЮзер: <code>{m.from_user.id}</code> @{m.from_user.username or '—'}\n+{PROMO_BONUS_STARS} Stars")
+    await m.answer(f"✅ Промокод активирован! Зачислено <b>+{PROMO_BONUS_STARS} Stars</b>", parse_mode="HTML")
 
 @router.message(Command("admin"))
 async def cmd_admin(m: Message):
@@ -485,7 +511,7 @@ async def check_deposit(cb: CallbackQuery):
     else:
         await cb.message.edit_text("⏳ Оплата ещё не поступила. Подожди минуту.", reply_markup=back_kb())
 
-# ============ STARS (минимум 50, своя сумма) ============
+# ============ STARS ============
 @router.callback_query(F.data == "menu:deposit_stars")
 async def menu_deposit_stars(cb: CallbackQuery, state: FSMContext):
     await state.set_state(StarsDepositState.wait_amount)
@@ -582,11 +608,8 @@ async def main():
     await bot.set_my_commands([
         BotCommand(command="start", description="Запустить бота"),
         BotCommand(command="admin", description="Админ-панель"),
+        BotCommand(command="promo", description="Активировать промокод"),
     ])
 
     dp = Dispatcher(storage=MemoryStorage())
-    dp.include_router(router)
-    await dp.start_polling(bot)
-
-if __name__ == "__main__":
-    asyncio.run(main())
+    dp.

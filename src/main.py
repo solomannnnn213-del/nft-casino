@@ -6,7 +6,7 @@ from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
-    WebAppInfo, BotCommand
+    WebAppInfo, BotCommand, LabeledPrice, PreCheckoutQuery
 )
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -88,6 +88,9 @@ class GiveState(StatesGroup):
     wait_user = State()
     wait_amount = State()
 
+class DepositState(StatesGroup):
+    wait_amount = State()
+
 engine = create_async_engine(DB_URL, echo=False)
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
@@ -132,7 +135,8 @@ def pick_item(items):
 def main_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👤 Профиль", callback_data="menu:profile")],
-        [InlineKeyboardButton(text="💳 Пополнить", callback_data="menu:deposit")],
+        [InlineKeyboardButton(text="💎 Пополнить TON", callback_data="menu:deposit")],
+        [InlineKeyboardButton(text="⭐ Пополнить Stars", callback_data="menu:deposit_stars")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_USERNAME}")],
     ])
 
@@ -241,7 +245,8 @@ async def adm_user(cb: CallbackQuery):
     await cb.message.edit_text(
         f"👤 <b>{name}</b>\n"
         f"ID: <code>{u.id}</code>\n\n"
-        f"💰 Баланс: <b>{float(u.balance_ton):.2f} TON</b>\n"
+        f"💰 Баланс TON: <b>{float(u.balance_ton):.2f} TON</b>\n"
+        f"⭐ Баланс Stars: <b>{u.balance_stars}</b>\n"
         f"🎁 Кейсов: <b>{u.cases_opened}</b>\n"
         f"🎨 NFT: <b>{u.nfts_received}</b>\n"
         f"💸 Потратил: <b>{float(u.spent_ton):.2f} TON</b>\n"
@@ -385,66 +390,119 @@ async def menu_profile(cb: CallbackQuery):
 
 # ================= TON ПЛАТЕЖИ =================
 @router.callback_query(F.data == "menu:deposit")
-async def menu_deposit(cb: CallbackQuery):
-    comment = f"deposit_{cb.from_user.id}"
-    link = f"https://app.tonkeeper.com/transfer/{MERCHANT_WALLET}?amount=1000000000&text={comment}"
+async def menu_deposit(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(DepositState.wait_amount)
     await cb.message.edit_text(
-        "💳 <b>Пополнение TON</b>\n\n"
-        "Нажми на кнопку ниже, чтобы открыть Tonkeeper.\n"
-        f"Сумма: <b>1 TON</b>\n"
-        f"Комментарий (обязательно!): <code>{comment}</code>\n\n"
-        "⚠️ <b>Важно:</b> сумма должна быть ровно 1 TON, а комментарий — точно такой, как выше. Тогда бот сам зачислит баланс в течение минуты.\n\n"
-        "После оплаты нажми «✅ Я оплатил».",
+        "💎 <b>Пополнение TON</b>\n\n"
+        "Введи сумму в TON, которую хочешь пополнить (например: <code>5</code> или <code>10.5</code>):",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💎 Оплатить 1 TON", url=link)],
-            [InlineKeyboardButton(text="✅ Я оплатил", callback_data="menu:check_deposit")],
+            [InlineKeyboardButton(text="Отмена", callback_data="menu:main")]
+        ]),
+        parse_mode="HTML"
+    )
+    await cb.answer()
+
+@router.message(DepositState.wait_amount)
+async def deposit_amount(m: Message, state: FSMContext):
+    try:
+        amount = float(m.text.strip().replace(",", "."))
+        if amount <= 0: raise ValueError
+    except ValueError:
+        await m.answer("❌ Введи положительное число, например 5")
+        return
+    await state.clear()
+    nano = int(amount * 1_000_000_000)
+    comment = f"deposit_{m.from_user.id}"
+    link = f"https://app.tonkeeper.com/transfer/{MERCHANT_WALLET}?amount={nano}&text={comment}"
+    await m.answer(
+        f"💎 <b>Пополнение на {amount} TON</b>\n\n"
+        f"Комментарий (обязательно!): <code>{comment}</code>\n\n"
+        "⚠️ Отправь ровно эту сумму и с этим комментарием. Тогда бот зачислит баланс в течение минуты.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=f"💎 Оплатить {amount} TON", url=link)],
+            [InlineKeyboardButton(text="✅ Я оплатил", callback_data=f"menu:check_deposit:{amount}")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:main")],
+        ]),
+        parse_mode="HTML"
+    )
+
+@router.callback_query(F.data.startswith("menu:check_deposit:"))
+async def check_deposit(cb: CallbackQuery):
+    amount = float(cb.data.split(":")[2])
+    await cb.answer("Проверяю...")
+    comment = f"deposit_{cb.from_user.id}"
+    async with ClientSession() as session:
+        url = "https://toncenter.com/api/v3/transactions"
+        params = {"account": MERCHANT_WALLET, "limit": 20, "api_key": TONCENTER_API_KEY}
+        try:
+            async with session.get(url, params=params) as resp:
+                data = await resp.json()
+        except Exception as e:
+            await cb.message.answer(f"❌ Ошибка: {e}")
+            return
+    tx_list = data.get("transactions", [])
+    paid = False
+    for tx in tx_list:
+        msg = tx.get("in_msg", {})
+        if not msg: continue
+        if msg.get("message", "") == comment and int(msg.get("value", 0)) / 1e9 >= amount - 0.01:
+            paid = True; break
+    if paid:
+        async with async_session() as s:
+            u = await s.get(User, cb.from_user.id)
+            if u:
+                u.balance_ton += amount
+                await s.commit()
+        await log_event(f"💳 <b>Пополнение TON</b>\nЮзер: <code>{cb.from_user.id}</code>\n+{amount} TON")
+        await cb.message.edit_text(f"✅ <b>Оплата подтверждена!</b> Зачислено +{amount} TON", reply_markup=back_kb(), parse_mode="HTML")
+    else:
+        await cb.message.edit_text("⏳ Оплата ещё не поступила. Подожди минуту.", reply_markup=back_kb())
+
+# ================= TELEGRAM STARS =================
+@router.callback_query(F.data == "menu:deposit_stars")
+async def menu_deposit_stars(cb: CallbackQuery):
+    await cb.message.edit_text(
+        "⭐ <b>Пополнение Stars</b>\n\nВыбери пакет:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⭐ 50 Stars", callback_data="stars:50")],
+            [InlineKeyboardButton(text="⭐ 100 Stars", callback_data="stars:100")],
+            [InlineKeyboardButton(text="⭐ 250 Stars", callback_data="stars:250")],
             [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:main")],
         ]),
         parse_mode="HTML"
     )
     await cb.answer()
 
-@router.callback_query(F.data == "menu:check_deposit")
-async def check_deposit(cb: CallbackQuery):
-    await cb.answer("Проверяю...")
-    comment = f"deposit_{cb.from_user.id}"
-    async with ClientSession() as session:
-        url = "https://toncenter.com/api/v3/transactions"
-        params = {
-            "account": MERCHANT_WALLET,
-            "limit": 20,
-            "api_key": TONCENTER_API_KEY,
-        }
-        try:
-            async with session.get(url, params=params) as resp:
-                data = await resp.json()
-        except Exception as e:
-            await cb.message.answer(f"❌ Ошибка проверки: {e}")
-            return
+@router.callback_query(F.data.startswith("stars:"))
+async def stars_pay(cb: CallbackQuery):
+    amount = int(cb.data.split(":")[1])
+    await cb.message.answer_invoice(
+        title=f"Пополнение {amount} Stars",
+        description=f"Зачисление {amount} звёзд на баланс бота",
+        payload=f"stars_{cb.from_user.id}_{amount}",
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice(label=f"{amount} Stars", amount=amount)],
+    )
+    await cb.answer()
 
-    tx_list = data.get("transactions", [])
-    paid = False
-    for tx in tx_list:
-        msg = tx.get("in_msg", {})
-        if not msg: continue
-        comment_val = msg.get("message", "")
-        value = int(msg.get("value", 0)) / 1e9
-        if comment_val == comment and value >= 1:
-            paid = True
-            break
+@router.pre_checkout_query()
+async def pre_checkout(query: PreCheckoutQuery):
+    await query.answer(ok=True)
 
-    if paid:
-        async with async_session() as s:
-            u = await s.get(User, cb.from_user.id)
-            if u:
-                u.balance_ton += 1.0
-                await s.commit()
-        await log_event(f"💳 <b>Пополнение TON</b>\nЮзер: <code>{cb.from_user.id}</code>\nСумма: <b>+1 TON</b>")
-        await cb.message.edit_text("✅ <b>Оплата подтверждена!</b> Зачислено +1 TON", reply_markup=back_kb(), parse_mode="HTML")
-    else:
-        await cb.message.edit_text("⏳ Оплата ещё не поступила. Подожди минуту и попробуй снова.", reply_markup=back_kb())
+@router.message(F.successful_payment)
+async def successful_payment(m: Message):
+    payload = m.successful_payment.invoice_payload
+    amount = int(payload.split("_")[2])
+    async with async_session() as s:
+        u = await s.get(User, m.from_user.id)
+        if u:
+            u.balance_stars += amount
+            await s.commit()
+    await log_event(f"⭐ <b>Пополнение Stars</b>\nЮзер: <code>{m.from_user.id}</code>\n+{amount} Stars")
+    await m.answer(f"✅ Зачислено <b>{amount} Stars</b>!", parse_mode="HTML")
 
-# ================= АВТОПРОВЕРКА =================
+# ================= АВТОПРОВЕРКА TON =================
 async def check_payments_loop():
     while True:
         await asyncio.sleep(60)
@@ -454,26 +512,19 @@ async def check_payments_loop():
                 params = {"account": MERCHANT_WALLET, "limit": 30, "api_key": TONCENTER_API_KEY}
                 async with session.get(url, params=params) as resp:
                     data = await resp.json()
-                tx_list = data.get("transactions", [])
-                for tx in tx_list:
+                for tx in data.get("transactions", []):
                     msg = tx.get("in_msg", {})
                     if not msg: continue
-                    comment_val = msg.get("message", "")
+                    comment = msg.get("message", "")
                     value = int(msg.get("value", 0)) / 1e9
-                    if comment_val.startswith("deposit_") and value >= 1:
-                        uid = int(comment_val.split("_")[1])
-                        tx_hash = tx.get("hash", "")
+                    if comment.startswith("deposit_") and value >= 1:
+                        uid = int(comment.split("_")[1])
                         async with async_session() as s:
                             u = await s.get(User, uid)
                             if not u: continue
-                            # предотвращение повторного зачисления
-                            existing = await s.scalar(
-                                select(CaseOpen).where(CaseOpen.result_hash == tx_hash)
-                            )
-                            if existing: continue
                             u.balance_ton += value
                             await s.commit()
-                            await log_event(f"💳 <b>Автопополнение TON</b>\nЮзер: <code>{uid}</code>\nСумма: <b>+{value:.2f} TON</b>")
+                            await log_event(f"💳 <b>Автопополнение TON</b>\nЮзер: <code>{uid}</code>\n+{value:.2f} TON")
         except Exception as e:
             print("PAYMENT CHECK ERROR:", e)
 

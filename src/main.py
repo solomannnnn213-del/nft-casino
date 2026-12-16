@@ -2,7 +2,7 @@ import asyncio, secrets, hashlib, os
 from datetime import datetime
 from aiohttp import web, ClientSession
 
-from aiogram import Bot, Dispatcher, Router, F
+from aiogram import Bot, Dispatcher, Router, F, BaseMiddleware
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
@@ -98,6 +98,14 @@ def admin_menu():
         [InlineKeyboardButton(text="⬅️ В меню", callback_data="menu:main")],
     ])
 
+class CallbackAnswerMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event: CallbackQuery, data):
+        try:
+            await event.answer()
+        except Exception:
+            pass
+        return await handler(event, data)
+
 router = Router()
 
 async def is_admin(user_id: int) -> bool:
@@ -117,13 +125,10 @@ async def cmd_start(m: Message):
         elif u.is_banned:
             await m.answer("🚫 Вы забанены."); return
 
-    await m.answer_photo(
-        photo="https://i.imgur.com/8Q9Z9Q8.png",
-        caption=(
-            "🐸 <b>Добро пожаловать!</b>\n\n"
-            "Рад видеть тебя здесь. Пополняй баланс и забирай свои NFT 🚀\n\n"
-            "Выбери раздел:"
-        ),
+    await m.answer(
+        "🐸 <b>Добро пожаловать!</b>\n\n"
+        "Рад видеть тебя здесь. Пополняй баланс и забирай свои NFT 🚀\n\n"
+        "Выбери раздел:",
         reply_markup=main_menu(),
         parse_mode="HTML"
     )
@@ -136,18 +141,18 @@ async def cmd_admin(m: Message):
 
 @router.callback_query(F.data == "adm:stats")
 async def adm_stats(cb: CallbackQuery):
-    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    if not await is_admin(cb.from_user.id): return
     async with async_session() as s:
         users = await s.scalar(select(func.count(User.id)))
         total_bal = await s.scalar(select(func.coalesce(func.sum(User.balance_ton), 0)))
     await cb.message.edit_text(
         f"📊 <b>Статистика</b>\n\n👥 Пользователей: <b>{users}</b>\n💼 Баланс всех: <b>{float(total_bal):.2f} TON</b>",
         reply_markup=admin_menu(), parse_mode="HTML"
-    ); await cb.answer()
+    )
 
 @router.callback_query(F.data == "adm:users")
 async def adm_users(cb: CallbackQuery):
-    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    if not await is_admin(cb.from_user.id): return
     async with async_session() as s:
         users = (await s.execute(select(User).order_by(User.created_at.desc()).limit(10))).scalars().all()
     rows = []
@@ -155,15 +160,15 @@ async def adm_users(cb: CallbackQuery):
         name = f"@{u.username}" if u.username else str(u.id)
         rows.append([InlineKeyboardButton(text=f"{name} | {float(u.balance_ton):.1f} TON", callback_data=f"adm:user:{u.id}")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:back")])
-    await cb.message.edit_text("👥 <b>Пользователи:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML"); await cb.answer()
+    await cb.message.edit_text("👥 <b>Пользователи:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
 
 @router.callback_query(F.data.startswith("adm:user:"))
 async def adm_user(cb: CallbackQuery):
-    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    if not await is_admin(cb.from_user.id): return
     uid = int(cb.data.split(":")[2])
     async with async_session() as s:
         u = await s.get(User, uid)
-    if not u: await cb.answer("Не найден"); return
+    if not u: return
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💰 Выдать баланс", callback_data=f"adm:giveuser:{uid}")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:users")],
@@ -171,24 +176,22 @@ async def adm_user(cb: CallbackQuery):
     await cb.message.edit_text(
         f"👤 <b>{u.username or u.id}</b>\nID: <code>{u.id}</code>\nTON: <b>{u.balance_ton}</b>\nStars: <b>{u.balance_stars}</b>",
         reply_markup=kb, parse_mode="HTML"
-    ); await cb.answer()
+    )
 
 @router.callback_query(F.data.startswith("adm:giveuser:"))
 async def adm_giveuser_start(cb: CallbackQuery, state: FSMContext):
-    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    if not await is_admin(cb.from_user.id): return
     uid = int(cb.data.split(":")[2])
     await state.update_data(give_uid=uid)
     await state.set_state(GiveState.wait_amount)
     await cb.message.edit_text("💰 Введи сумму TON:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Отмена", callback_data="adm:cancel")]]))
-    await cb.answer()
 
 @router.callback_query(F.data == "adm:give")
 async def adm_give(cb: CallbackQuery, state: FSMContext):
-    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    if not await is_admin(cb.from_user.id): return
     await state.clear()
     await state.set_state(GiveState.wait_user)
     await cb.message.edit_text("💰 Введи <b>@username</b> или <b>ID</b>:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Отмена", callback_data="adm:cancel")]]), parse_mode="HTML")
-    await cb.answer()
 
 @router.message(GiveState.wait_user)
 async def give_wait_user(m: Message, state: FSMContext):
@@ -226,43 +229,41 @@ async def give_wait_amount(m: Message, state: FSMContext):
 async def adm_cancel(cb: CallbackQuery, state: FSMContext):
     await state.clear()
     await cb.message.edit_text("🛠 <b>Админ-панель</b>", reply_markup=admin_menu(), parse_mode="HTML")
-    await cb.answer()
 
 @router.callback_query(F.data == "adm:admins")
 async def adm_admins(cb: CallbackQuery):
-    if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
+    if not await is_admin(cb.from_user.id): return
     async with async_session() as s:
         admins = (await s.execute(select(Admin))).scalars().all()
     txt = "👑 <b>Админы:</b>\n\n" + ("\n".join(f"<code>{a.user_id}</code> @{a.username or '—'}" for a in admins) or "Пока никого")
-    await cb.message.edit_text(txt, reply_markup=admin_menu(), parse_mode="HTML"); await cb.answer()
+    await cb.message.edit_text(txt, reply_markup=admin_menu(), parse_mode="HTML")
 
 @router.callback_query(F.data == "adm:back")
 async def adm_back(cb: CallbackQuery):
-    await cb.message.edit_text("🛠 <b>Админ-панель</b>", reply_markup=admin_menu(), parse_mode="HTML"); await cb.answer()
+    await cb.message.edit_text("🛠 <b>Админ-панель</b>", reply_markup=admin_menu(), parse_mode="HTML")
 
 @router.callback_query(F.data == "menu:main")
 async def menu_main(cb: CallbackQuery):
-    await cb.message.edit_text("Главное меню:", reply_markup=main_menu()); await cb.answer()
+    await cb.message.edit_text("Главное меню:", reply_markup=main_menu())
 
 @router.callback_query(F.data == "menu:pay")
 async def menu_pay(cb: CallbackQuery):
-    await cb.message.edit_text("💳 <b>Оплата</b>\n\nВыбери способ:", reply_markup=pay_menu(), parse_mode="HTML"); await cb.answer()
+    await cb.message.edit_text("💳 <b>Оплата</b>\n\nВыбери способ:", reply_markup=pay_menu(), parse_mode="HTML")
 
 @router.callback_query(F.data == "menu:profile")
 async def menu_profile(cb: CallbackQuery):
     async with async_session() as s:
         u = await s.get(User, cb.from_user.id)
-    if not u or u.is_banned: await cb.answer("🚫 Нет доступа"); return
+    if not u or u.is_banned: return
     await cb.message.edit_text(
         f"👤 <b>Профиль</b>\n\nID: <code>{u.id}</code>\nTON: <b>{u.balance_ton}</b>\nStars: <b>{u.balance_stars}</b>\nКейсов: <b>{u.cases_opened}</b>\nNFT: <b>{u.nfts_received}</b>",
         reply_markup=back_kb(), parse_mode="HTML"
-    ); await cb.answer()
+    )
 
 @router.callback_query(F.data == "menu:deposit")
 async def menu_deposit(cb: CallbackQuery, state: FSMContext):
     await state.set_state(DepositState.wait_amount)
     await cb.message.edit_text("💎 <b>Пополнение TON</b>\n\nВведи сумму (например: <code>5</code>):", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Отмена", callback_data="menu:pay")]]), parse_mode="HTML")
-    await cb.answer()
 
 @router.message(DepositState.wait_amount)
 async def deposit_amount(m: Message, state: FSMContext):
@@ -287,7 +288,6 @@ async def deposit_amount(m: Message, state: FSMContext):
 @router.callback_query(F.data.startswith("menu:check_deposit:"))
 async def check_deposit(cb: CallbackQuery):
     amount = float(cb.data.split(":")[2])
-    await cb.answer("Проверяю...")
     comment = f"deposit_{cb.from_user.id}"
     async with ClientSession() as session:
         url = "https://toncenter.com/api/v3/transactions"
@@ -323,7 +323,6 @@ async def check_deposit(cb: CallbackQuery):
 async def menu_deposit_stars(cb: CallbackQuery, state: FSMContext):
     await state.set_state(StarsDepositState.wait_amount)
     await cb.message.edit_text("⭐ <b>Пополнение Stars</b>\n\nВведи количество (минимум <b>50</b>):", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Отмена", callback_data="menu:pay")]]), parse_mode="HTML")
-    await cb.answer()
 
 @router.message(StarsDepositState.wait_amount)
 async def stars_amount(m: Message, state: FSMContext):
@@ -353,7 +352,6 @@ async def stars_pay_cb(cb: CallbackQuery):
         currency="XTR",
         prices=[LabeledPrice(label=f"{amount} Stars", amount=amount)],
     )
-    await cb.answer()
 
 @router.pre_checkout_query()
 async def pre_checkout(query: PreCheckoutQuery):
@@ -423,6 +421,7 @@ async def main():
     ])
 
     dp = Dispatcher(storage=MemoryStorage())
+    dp.callback_query.middleware(CallbackAnswerMiddleware())
     dp.include_router(router)
     await dp.start_polling(bot)
 

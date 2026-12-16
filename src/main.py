@@ -121,7 +121,6 @@ async def cmd_start(m: Message):
         elif u.is_banned:
             await m.answer("🚫 Вы забанены."); return
 
-    # Отдельное сообщение с Pepe (фото)
     try:
         await m.answer_photo(
             photo="https://i.imgur.com/8Q9Z9Q8.png",
@@ -129,19 +128,19 @@ async def cmd_start(m: Message):
                 "🐸 <b>Добро пожаловать!</b>\n\n"
                 "Рад видеть тебя здесь. Пополняй баланс и забирай свои NFT 🚀\n\n"
                 f"🎁 <b>Промокод:</b> <code>{PROMO_CODE}</code>\n"
-                f"Введи <code>/promo {PROMO_CODE}</code> и получи <b>+{PROMO_BONUS_STARS} Stars</b>!"
+                f"Введи <code>/promo {PROMO_CODE}</code> и получи <b>+{PROMO_BONUS_STARS} Stars</b>!\n\n"
+                "Выбери раздел:"
             ),
+            reply_markup=main_menu(),
             parse_mode="HTML"
         )
     except Exception:
         await m.answer(
             "🐸 <b>Добро пожаловать!</b>\n\n"
-            f"🎁 Промокод: <code>{PROMO_CODE}</code>",
+            f"🎁 Промокод: <code>{PROMO_CODE}</code>\n\nВыбери раздел:",
+            reply_markup=main_menu(),
             parse_mode="HTML"
         )
-
-    # Отдельное сообщение с меню (текстовое, чтобы edit_text работал)
-    await m.answer("Выбери раздел:", reply_markup=main_menu())
 
 @router.message(Command("promo"))
 async def cmd_promo(m: Message):
@@ -367,18 +366,33 @@ async def menu_deposit_stars(cb: CallbackQuery, state: FSMContext):
 async def stars_amount(m: Message, state: FSMContext):
     try:
         amount = int(m.text.strip())
-        assert amount >= 50
-    except:
-        await m.answer("❌ Минимум 50 Stars. Введи целое число ≥ 50:"); return
+        if amount < 50:
+            raise ValueError
+    except ValueError:
+        await m.answer("❌ Введи целое число, минимум 50:"); return
     await state.clear()
-    await m.answer_invoice(
+    await m.answer(
+        f"⭐ <b>Оплата {amount} Stars</b>\n\n"
+        "Нажми кнопку ниже, чтобы перейти к оплате:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=f"⭐ Оплатить {amount} Stars", callback_data=f"stars_pay:{amount}")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu:pay")],
+        ]),
+        parse_mode="HTML"
+    )
+
+@router.callback_query(F.data.startswith("stars_pay:"))
+async def stars_pay_cb(cb: CallbackQuery):
+    amount = int(cb.data.split(":")[1])
+    await cb.message.answer_invoice(
         title=f"Пополнение {amount} Stars",
-        description=f"Зачисление {amount} звёзд",
-        payload=f"stars_{m.from_user.id}_{amount}",
+        description=f"Зачисление {amount} звёзд на баланс бота",
+        payload=f"stars_{cb.from_user.id}_{amount}",
         provider_token="",
         currency="XTR",
         prices=[LabeledPrice(label=f"{amount} Stars", amount=amount)],
     )
+    await cb.answer()
 
 @router.pre_checkout_query()
 async def pre_checkout(query: PreCheckoutQuery):

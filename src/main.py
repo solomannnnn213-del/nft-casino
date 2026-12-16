@@ -184,11 +184,6 @@ async def cmd_admin(m: Message):
         await m.answer("⛔ Нет доступа"); return
     await m.answer("🛠 <b>Админ-панель</b>", reply_markup=admin_menu(), parse_mode="HTML")
 
-@router.callback_query(F.data == "menu:pay")
-async def menu_pay(cb: CallbackQuery):
-    await cb.message.edit_text("💳 <b>Оплата</b>\n\nВыбери способ:", reply_markup=pay_menu(), parse_mode="HTML")
-    await cb.answer()
-
 @router.callback_query(F.data == "adm:stats")
 async def adm_stats(cb: CallbackQuery):
     if not await is_admin(cb.from_user.id): await cb.answer("Нет доступа"); return
@@ -388,6 +383,11 @@ async def adm_back(cb: CallbackQuery):
 async def menu_main(cb: CallbackQuery):
     await cb.message.edit_text("Главное меню:", reply_markup=main_menu()); await cb.answer()
 
+@router.callback_query(F.data == "menu:pay")
+async def menu_pay(cb: CallbackQuery):
+    await cb.message.edit_text("💳 <b>Оплата</b>\n\nВыбери способ:", reply_markup=pay_menu(), parse_mode="HTML")
+    await cb.answer()
+
 @router.callback_query(F.data == "menu:profile")
 async def menu_profile(cb: CallbackQuery):
     async with async_session() as s:
@@ -475,6 +475,7 @@ async def menu_deposit_stars(cb: CallbackQuery):
     await cb.message.edit_text(
         "⭐ <b>Пополнение Stars</b>\n\nВыбери пакет:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⭐ 1 Star (тест)", callback_data="stars:1")],
             [InlineKeyboardButton(text="⭐ 50 Stars", callback_data="stars:50")],
             [InlineKeyboardButton(text="⭐ 100 Stars", callback_data="stars:100")],
             [InlineKeyboardButton(text="⭐ 250 Stars", callback_data="stars:250")],
